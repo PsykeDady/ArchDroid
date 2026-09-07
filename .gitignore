@@ -1,0 +1,9 @@
+docs/evidence/
+.toolchain/
+.gradle/
+**/build/
+**/.cxx/
+local.properties
+artifacts/
+__pycache__/
+*.pyc

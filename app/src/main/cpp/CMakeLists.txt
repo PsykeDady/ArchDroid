@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(archdroid_diagnostics LANGUAGES CXX)
+add_library(diagnostics SHARED diagnostics.cpp)
+target_compile_features(diagnostics PRIVATE cxx_std_17)
+target_compile_options(diagnostics PRIVATE -Wall -Wextra -Werror)
