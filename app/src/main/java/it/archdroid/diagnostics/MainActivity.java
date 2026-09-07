@@ -5,6 +5,8 @@ import android.app.ActivityManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
+import android.os.StatFs;
+import android.view.WindowManager;
 import android.util.Log;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -14,11 +16,12 @@ import java.nio.charset.StandardCharsets;
 
 public final class MainActivity extends Activity {
     private static final String TAG = "ArchDroid";
-    private static final String REVISION = "cycle-1";
+    private static final String REVISION = "cycle-2";
     private static native String nativeReport();
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         String run = getIntent().getStringExtra("run_id");
         if (run == null) run = "manual-" + System.currentTimeMillis();
         Log.i(TAG, "START run=" + run + " revision=" + REVISION + " pid=" + Process.myPid());
@@ -30,12 +33,14 @@ public final class MainActivity extends Activity {
             if (!nativeInfo.startsWith("NDK_OK")) throw new IllegalStateException(nativeInfo);
             ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
             getSystemService(ActivityManager.class).getMemoryInfo(memory);
+            long availableStorage = new StatFs(getFilesDir().getAbsolutePath()).getAvailableBytes();
             report = "ArchDroid Diagnostics\nRevision: " + REVISION
                 + "\nVersion: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")"
                 + "\nRun: " + run + "\nAndroid: " + Build.VERSION.RELEASE + " / API " + Build.VERSION.SDK_INT
                 + "\nDevice: " + Build.MANUFACTURER + " " + Build.MODEL
                 + "\nABI: " + String.join(", ", Build.SUPPORTED_ABIS)
-                + "\nRAM available: " + memory.availMem + " bytes\n" + nativeInfo
+                + "\nRAM available: " + memory.availMem + " bytes"
+                + "\nPrivate storage available: " + availableStorage + " bytes\n" + nativeInfo
                 + "\nLinux runtime: NOT STARTED\nLinux GPU: NOT TESTED\n";
             File directory = new File(getFilesDir(), "logs");
             if (!directory.isDirectory() && !directory.mkdirs()) throw new IllegalStateException("Cannot create logs");

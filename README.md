@@ -18,12 +18,18 @@ Componenti: JDK 17, Gradle 8.11.1, AGP 8.9.2, Android SDK/build-tools 35, NDK 27
 
 Il primo build richiede rete per le dipendenze Google/Maven/Gradle. Nella sandbox dell'agente, Gradle richiede accesso ai socket locali e ADB richiede USB: eseguire il ciclo con i permessi host concessi. Non serve root sul tablet.
 
+AGP ha inoltre installato SDK platform-tools 37.0.1. Questo pacchetto segue il canale Google corrente; platform/build-tools/NDK/CMake sono fissati. Il warning sul formato XML SDK 4 letto da AGP 8.9.2 è conservato nei log: non ha impedito configurazione, compilazione nativa o packaging.
+
 ## Ciclo di sviluppo
 
 `dev-cycle.sh` compila, conserva l'APK, aggiorna l'app con `adb install -r`, arresta solo la precedente istanza dell'app diagnostica, avvia una nuova istanza con run ID univoco e controlla il log `READY`. Raccoglie logcat, diagnostica interna tramite `run-as`, stato pacchetto, PID e screenshot in `artifacts/<run-id>/`. Non cancella logcat o dati dell'app.
 
 Con più dispositivi, impostare `ANDROID_SERIAL`. Le operazioni singole sono disponibili con `build.sh`, `install.sh`, `run.sh` e `logs.sh`.
 
+Su questo HONOR `persist.log.tag=S` sopprime i messaggi informativi. Il ciclo imposta temporaneamente `log.tag.ArchDroid=I` e ripristina il valore precedente con un trap; non modifica il filtro globale. `run.sh` risveglia il display e chiede ad Android di chiudere il keyguard: non supera un eventuale PIN. L'app mantiene acceso lo schermo solo mentre è in primo piano. `READY` prova l'inizializzazione, non che il keyguard sia assente; lo screenshot va interpretato di conseguenza.
+
 L'APK debug usa la chiave debug generata dalla toolchain: conservarla per futuri aggiornamenti con la stessa firma; non è una chiave di produzione. Nessun permesso runtime o rete è richiesto dall'app. I log distinguono il funzionamento JNI dai componenti Linux non ancora avviati.
 
 La modifica dimostrativa e le evidenze dei due cicli sono documentate in `docs/dev-cycle-proof.md`.
+
+La cattura schermo è diagnostica opzionale: `screenshot-status.txt` distingue CAPTURED da UNAVAILABLE. Un PASS del ciclo certifica build/installazione/esecuzione/log/JNI, non il contenuto visivo del display.
