@@ -34,8 +34,8 @@ La modifica dimostrativa e le evidenze dei due cicli sono documentate in `docs/d
 
 La Milestone 3 Linux userspace è documentata in `docs/milestone-3-linux-userspace.md`. Il ciclo Termux + PRoot + Arch ARM64 è diagnosticabile con `./scripts/doctor.sh`, `./scripts/arch-doctor.sh` e `./scripts/arch-logs.sh`.
 
-Avvio autonomo predisposto (installazione e collaudo sul tablet ancora da completare):
-dopo `scripts/arch-install-local.sh`, aprire Termux e digitare `arch-start`.
+Comandi locali installati e collaudati via ADB: aprire Termux e digitare `arch-start`.
+La verifica manuale senza cavo resta distinta dal test remoto.
 Comandi locali e prova senza USB sono descritti in [Avvio locale](docs/tablet-local-start.md).
 
 La cattura schermo è diagnostica opzionale: `screenshot-status.txt` distingue CAPTURED da UNAVAILABLE. Un PASS del ciclo certifica build/installazione/esecuzione/log/JNI, non il contenuto visivo del display.

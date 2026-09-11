@@ -1,12 +1,12 @@
 # Avvio locale — integrazione Milestone 3
 
-**Stato del collaudo: incompleto.** Il tablet era inizialmente accessibile:
-`pacman -Dk` passava e PRoot confermava il supporto `--kill-on-exit`.
-Si è scollegato prima dell'installazione dei nuovi comandi. Sono passati
-`bash -n` sugli script, `git diff --check` e la compilazione dell'APK (`BUILD
-SUCCESSFUL`, 37 task). Restano da eseguire installazione, regressione sul
-dispositivo e prova manuale senza USB. Le istruzioni d'uso seguenti valgono
-**dopo** `scripts/arch-install-local.sh`; non sono evidenze di test già riusciti.
+**Stato del collaudo:** comandi installati sul tablet; regressione ADB passata
+con `PASS-LOCAL-COMMAND-REGRESSION`. Verificati argomenti con spazi e virgolette,
+exit code 37 propagato e registrato, ACTIVE → stop → INACTIVE, comandi guest,
+DNS, HTTPS, download, pacman e tree. Le righe `ERROR ... exit=37` sono prove
+negative intenzionali conservate nella cronologia. Passati anche `bash -n`,
+`git diff --check` e compilazione APK (`BUILD SUCCESSFUL`, 37 task).
+**La prova manuale di avvio senza USB resta in attesa di riscontro e report.**
 
 Il sistema finale deve avviarsi manualmente dal tablet, senza PC, ADB o Codex.
 ADB serve per installazione durante lo sviluppo, test remoti e raccolta log.
@@ -33,6 +33,11 @@ Il runtime è `tablet/arch-runtime`, installato in `$PREFIX/bin/arch-runtime`
 con link ai comandi elencati. Usa percorsi assoluti privati, indipendenti dalla
 directory corrente, e rimuove LD_PRELOAD Termux prima del loader glibc del guest.
 PRoot `--kill-on-exit` termina i discendenti quando finisce il comando principale.
+Il collaudo ha rilevato che TERM al solo PRoot non basta: `arch-stop` segnala
+anche i processi che `/proc/PID/status` identifica come tracee di quell'istanza
+PRoot, verificata con PID e tempo di creazione. Gestisce la terminazione
+asincrona senza segnalare errore se PRoot è già uscito. Non termina altri
+processi Termux in base al solo nome.
 Non è un servizio systemd: ogni `arch-start` è una sessione distinta nello stesso
 rootfs. Non eseguire aggiornamenti pacman concorrenti.
 

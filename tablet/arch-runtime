@@ -53,7 +53,16 @@ arch-stop)
         if alive "$run/process"; then
             read -r pid stamp < "$run/process"
             touch "$run/stop-requested"
-            kill -TERM "$pid" || exit 1
+            # PRoot may wait for tracees despite TERM. Signal only tracees of
+            # this verified PRoot instance; --kill-on-exit handles descendants.
+            for status in /proc/[0-9]*/status; do
+                tracer=$(awk '/^TracerPid:/ {print $2}' "$status" 2>/dev/null) || continue
+                if [[ $tracer == "$pid" ]] && alive "$run/process"; then
+                    tracee=${status%/status}; tracee=${tracee##*/}
+                    kill -TERM "$tracee" 2>/dev/null || true
+                fi
+            done
+            if alive "$run/process"; then kill -TERM "$pid" 2>/dev/null || true; fi
             for ((n=0;n<50;n++)); do alive "$run/process" || break; sleep .1; done
             if alive "$run/process"; then echo "STOP FAILED pid=$pid"; exit 1; fi
             echo "STOPPED pid=$pid"
