@@ -9,3 +9,11 @@ done
 "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version
 adb version
 adb devices -l
+
+if adb shell pm path com.termux >/dev/null 2>&1; then
+    echo
+    echo '== Linux userspace =='
+    "$(cd "$(dirname "$0")" && pwd)/arch-doctor.sh"
+else
+    echo 'Linux userspace: SKIPPED (Termux not installed)'
+fi
