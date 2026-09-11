@@ -1,8 +1,9 @@
 # Milestone 3 — Linux userspace
 
 Integrazione: [avvio manuale dal tablet e revisione dei limiti](tablet-local-start.md).
-I risultati di questa pagina sono storici; non certificano l'avvio locale senza
-ADB. Il test del database pacman non certifica il completamento di mkinitcpio.
+I risultati originari di questa pagina sono storici. L'avvio locale senza ADB è
+ora verificato separatamente nel [resoconto dei test](local-runtime-test.md).
+Il test del database pacman non certifica il completamento di mkinitcpio.
 
 Milestone 3 prepara un userspace Arch Linux ARM64 sul tablet senza root Android. Il percorso è:
 

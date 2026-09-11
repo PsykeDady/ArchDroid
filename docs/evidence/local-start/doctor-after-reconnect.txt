@@ -1,0 +1,77 @@
+openjdk version "17.0.20.1" 2026-08-18
+OpenJDK Runtime Environment Temurin-17.0.20.1+1 (build 17.0.20.1+1)
+OpenJDK 64-Bit Server VM Temurin-17.0.20.1+1 (build 17.0.20.1+1, mixed mode, sharing)
+OK platforms/android-35/android.jar
+OK build-tools/35.0.0/aapt2
+OK ndk/27.0.12077973/ndk-build
+OK cmake/3.22.1/bin/cmake
+Android (12027248, +pgo, +bolt, +lto, +mlgo, based on r522817) clang version 18.0.1 (https://android.googlesource.com/toolchain/llvm-project d8003a456d14a3deb8054cdaa529ffbf02d9b262)
+Target: x86_64-unknown-linux-gnu
+Thread model: posix
+InstalledDir: /home/psykedady/Sviluppo/ArchDroid/.toolchain/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin
+Android Debug Bridge version 1.0.41
+Version 37.0.1-15733141
+Installed as /home/psykedady/Sviluppo/ArchDroid/.toolchain/android-sdk/platform-tools/adb
+Running on Linux 7.2.3-zen1-3-zen (x86_64)
+List of devices attached
+AFAGBB4C09003033       device usb:1-4 product:ROD2-W09SEEA model:ROD2_W09 device:HNROD2-Q1 transport_id:10
+
+
+== Linux userspace ==
+== ArchDroid Linux userspace ==
+device
+ROD2-W09
+Termux: INSTALLED
+PRoot: Copyright (C) 2015 STMicroelectronics, licensed under GPL v2 or later.
+Rootfs: PRESENT private-storage
+-- runtime probe --
+Linux localhost 6.1.128-android14-11-g58deda01e47b-ab14263620 #1 SMP PREEMPT Mon Oct 13 11:54:31 UTC 2025 aarch64 GNU/Linux
+NAME="Arch Linux ARM"
+PRETTY_NAME="Arch Linux ARM"
+ID=archarm
+ID_LIKE=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;23;147;209"
+HOME_URL="https://archlinuxarm.org/"
+DOCUMENTATION_URL="https://archlinuxarm.org/wiki"
+SUPPORT_URL="https://archlinuxarm.org/forum"
+BUG_REPORT_URL="https://github.com/archlinuxarm/PKGBUILDs/issues"
+LOGO=archlinux-logo
+aarch64
+uid=0(root) gid=0(root) groups=0(root),1004,1007,1011,1015,1028,1078,1079,3001,3002,3003,3006,3009,3011,3012,50382
+Filesystem                             Size  Used Avail Use% Mounted on
+/dev/block/dm-30                       220G   57G  163G  26% /
+/data/user/0/com.termux/files/usr/tmp  220G   57G  163G  26% /tmp
+/dev                                   5.6G  3.1M  5.6G   1% /dev
+               total        used        free      shared  buff/cache   available
+Mem:            11Gi       6.8Gi       220Mi        53Mi       4.0Gi       4.2Gi
+Swap:           11Gi       2.4Gi       9.6Gi
+-- network/pacman --
+2604:cac0:a104:d::3 archlinux.org
+HTTPS bytes=149
+No database errors have been found!
+tree 2.1.0-1
+tree v2.1.0 (c) 1996 - 2022 by Steve Baker, Thomas Moore, Francesc Rocher, Florian Sesser, Kyosuke Tokoro
+-- namespaces and devices --
+guest-pid1=guest-mounts=/dev/block/dm-16 / erofs ro,seclabel,relatime,user_xattr,acl,cache_strategy=readaround 0 0
+tmpfs /dev tmpfs rw,seclabel,nosuid,relatime,size=5772420k,nr_inodes=1443105,mode=755 0 0
+devpts /dev/pts devpts rw,seclabel,relatime,mode=600,ptmxmode=000 0 0
+rootfs=/data/data/com.termux/files/home/arch-rootfs
+drwxr-xr-x 2 u0_a382 u0_a382 3452 2026-08-05 14:37 files/home/arch-rootfs/dev
+dr-xr-xr-x 2 u0_a382 u0_a382 3452 2026-08-05 14:37 files/home/arch-rootfs/proc
+dr-xr-xr-x 2 u0_a382 u0_a382 3452 2026-08-05 14:37 files/home/arch-rootfs/sys
+drwxrwxrwx 2 u0_a382 u0_a382 3452 2026-08-05 14:37 files/home/arch-rootfs/tmp
+ls: /dev/dri/card0: Permission denied
+ls: /dev/dri/renderD128: Permission denied
+crw-rw-rw- 1 system system 471,   0 2026-07-11 18:19 /dev/kgsl-3d0
+ls: /storage/emulated/0: Permission denied
+lrw-r--r-- 1 root root 21 2018-08-07 18:01 /sdcard -> /storage/self/primary
+
+Runtime: INACTIVE (on-demand exec still available)
+GPU: devices enumerated only; no Turnip/Zink/VirGL configuration attempted
+INSTALLED rootfs=/data/data/com.termux/files/home/arch-rootfs
+ERROR session-dOT7fWMz exit=37
+ERROR session-nAIue5GB exit=37
+ERROR session-oxpV13JQ exit=37
+ERROR session-riJ9s1Km exit=130
+INACTIVE

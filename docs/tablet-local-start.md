@@ -6,7 +6,10 @@ exit code 37 propagato e registrato, ACTIVE → stop → INACTIVE, comandi guest
 DNS, HTTPS, download, pacman e tree. Le righe `ERROR ... exit=37` sono prove
 negative intenzionali conservate nella cronologia. Passati anche `bash -n`,
 `git diff --check` e compilazione APK (`BUILD SUCCESSFUL`, 37 task).
-**La prova manuale di avvio senza USB resta in attesa di riscontro e report.**
+**Prova manuale senza USB completata:** l'utente ha confermato l'esecuzione
+della procedura; dopo la riconnessione sono stati recuperati due report locali
+PASS e il log della shell interattiva conclusa con exit 0. Dettagli e limiti
+dell'evidenza in [resoconto dei test](local-runtime-test.md).
 
 Il sistema finale deve avviarsi manualmente dal tablet, senza PC, ADB o Codex.
 ADB serve per installazione durante lo sviluppo, test remoti e raccolta log.

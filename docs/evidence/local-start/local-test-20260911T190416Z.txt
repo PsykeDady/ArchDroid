@@ -1,0 +1,37 @@
+Fri Sep 11 19:04:16 UTC 2026
+terminal=/dev/pts/0
+Invocation must be made manually in Termux with USB disconnected.
+INSTALLED rootfs=/data/data/com.termux/files/home/arch-rootfs
+ERROR session-dOT7fWMz exit=37
+ERROR session-nAIue5GB exit=37
+ERROR session-oxpV13JQ exit=37
+ERROR session-riJ9s1Km exit=130
+INACTIVE
+ _____ _____              ___
+Linux localhost 6.1.128-android14-11-g58deda01e47b-ab14263620 #1 SMP PREEMPT Mon Oct 13 11:54:31 UTC 2025 aarch64 GNU/Linux
+NAME="Arch Linux ARM"
+PRETTY_NAME="Arch Linux ARM"
+ID=archarm
+ID_LIKE=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;23;147;209"
+HOME_URL="https://archlinuxarm.org/"
+DOCUMENTATION_URL="https://archlinuxarm.org/wiki"
+SUPPORT_URL="https://archlinuxarm.org/forum"
+BUG_REPORT_URL="https://github.com/archlinuxarm/PKGBUILDs/issues"
+LOGO=archlinux-logo
+aarch64
+uid=0(root) gid=0(root) groups=0(root),3003,9997,20382,50382,12801023,12809997
+Filesystem                           Size  Used Avail Use% Mounted on
+/dev/block/dm-30                     220G   57G  163G  26% /
+/data/data/com.termux/files/usr/tmp  220G   57G  163G  26% /tmp
+/dev                                 5.6G  3.1M  5.6G   1% /dev
+               total        used        free      shared  buff/cache   available
+Mem:            11Gi       6.7Gi       410Mi        51Mi       3.9Gi       4.3Gi
+Swap:           11Gi       2.4Gi       9.6Gi
+2604:cac0:a104:d::3 archlinux.org
+149 /tmp/archdroid-robots.txt
+No database errors have been found!
+tree 2.1.0-1
+tree v2.1.0 © 1996 - 2022 by Steve Baker, Thomas Moore, Francesc Rocher, Florian Sesser, Kyosuke Tokoro
+PASS: Arch bootable, commands, DNS, HTTPS, download, pacman and tree

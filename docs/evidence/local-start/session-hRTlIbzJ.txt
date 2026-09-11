@@ -1,0 +1,3 @@
+2026-09-11T19:03:03Z START tty=/dev/pts/0
+command=/bin/bash --noprofile --norc -i 
+2026-09-11T19:03:22Z EXIT 0
