@@ -1,5 +1,9 @@
 # Milestone 3 — Linux userspace
 
+Integrazione: [avvio manuale dal tablet e revisione dei limiti](tablet-local-start.md).
+I risultati di questa pagina sono storici; non certificano l'avvio locale senza
+ADB. Il test del database pacman non certifica il completamento di mkinitcpio.
+
 Milestone 3 prepara un userspace Arch Linux ARM64 sul tablet senza root Android. Il percorso è:
 
 `PC Arch → ADB → Termux (UID applicativo) → PRoot → Arch Linux ARM64`.
@@ -28,7 +32,7 @@ Il guest risponde correttamente a:
 * `pacman -Dk` (`No database errors have been found!`);
 * esecuzione del pacchetto repository `tree` (`2.1.0-1`).
 
-Il database pacman è stato aggiornato e verificato. Durante l'aggiornamento il post-hook `mkinitcpio` non può usare l'autodetect dei device in PRoot; l'aggiornamento dei pacchetti e il database sono comunque coerenti e `pacman -Dk` passa. Il kernel in esecuzione resta quello Android: installare `linux-aarch64` nel guest non sostituisce il kernel del tablet.
+Il database pacman è stato aggiornato e `pacman -Dk` passa. La transazione è stata interrotta durante il post-hook `mkinitcpio`, dopo errori di autodetect dei device in PRoot: non si certifica il completamento di tutti gli hook. Il kernel in esecuzione resta quello Android: installare `linux-aarch64` nel guest non sostituisce il kernel del tablet.
 
 ## Comandi riproducibili
 
@@ -60,4 +64,3 @@ La GPU è stata solo osservata. Nessun tentativo di configurazione Turnip/Zink/V
 ## Evidenze
 
 Le catture operative sono salvate in `docs/evidence/milestone3/` quando generate localmente. I log sul tablet sono leggibili con `./scripts/arch-logs.sh`. Il comando integrato `./scripts/doctor.sh` ha riportato toolchain SDK/NDK, dispositivo ADB autorizzato, Termux, PRoot, rootfs, probe Arch, rete, pacman, namespace e device.
-

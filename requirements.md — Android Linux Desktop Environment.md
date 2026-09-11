@@ -247,6 +247,12 @@ Creare una semplice applicazione Android che:
 
 ## Milestone 3 — Linux userspace
 
+Il sistema finale deve avviarsi e arrestarsi manualmente dal tablet senza PC,
+ADB o Codex. Termux deve offrire `arch-start` (shell Arch interattiva),
+`arch-stop`, `arch-status` e `arch-doctor`. Verificare un avvio locale reale
+senza ADB; conservare ADB come strumento di sviluppo e diagnostica.
+Un launcher/widget è opzionale; l'avvio automatico al boot non è richiesto.
+
 Avviare un ambiente Linux ARM64 minimale senza root.
 
 Verificare almeno:

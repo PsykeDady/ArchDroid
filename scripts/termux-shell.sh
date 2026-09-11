@@ -9,7 +9,7 @@ termux_sh() {
     local program="$1"
     local encoded
     encoded="$(printf '%s' "$program" | base64 -w0)"
-    adb shell "run-as com.termux /system/bin/sh -c 'printf %s $encoded | /data/data/com.termux/files/usr/bin/base64 -d | /system/bin/sh'"
+    adb shell "run-as com.termux /system/bin/sh -c 'printf %s $encoded | /data/data/com.termux/files/usr/bin/base64 -d | /data/data/com.termux/files/usr/bin/bash'"
 }
 
 ARCH_ROOT_REL="files/home/arch-rootfs"
