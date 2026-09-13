@@ -1,0 +1,177 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Local Termux:X11 controller. It runs on the tablet without adb or a PC.
+set -uo pipefail
+export PATH=/data/data/com.termux/files/usr/bin:/system/bin
+base=/data/data/com.termux/files
+home=$base/home
+rootfs=$home/arch-rootfs
+state=$home/.local/state/archdroid/display
+display=:1
+server_name='termux-x11 com.termux.x11 :1'
+export PREFIX=$base/usr HOME=$home TMPDIR=$base/usr/tmp
+mkdir -p "$state"
+chmod 700 "$state"
+action=${0##*/}
+if [[ $action == arch-gui-runtime ]]; then action=${1:-arch-gui-status}; shift || true; fi
+
+identity() { awk '{print $22}' "/proc/$1/stat" 2>/dev/null; }
+alive() {
+    local pid stamp
+    [[ -r $1 ]] || return 1
+    read -r pid stamp < "$1" 2>/dev/null || return 1
+    [[ $pid =~ ^[0-9]+$ && -n $stamp && $(identity "$pid") == "$stamp" ]] && kill -0 "$pid" 2>/dev/null
+}
+record() { printf '%s %s\n' "$1" "$(identity "$1")" > "$2"; }
+probe() {
+    [[ -x $base/usr/bin/termux-x11 ]] || { echo 'MISSING: Termux:X11 companion' >&2; return 1; }
+    [[ -x $base/usr/bin/arch-start && -x $rootfs/usr/bin/xclock && \
+       -x $rootfs/usr/bin/xeyes && -x $rootfs/usr/bin/xterm && \
+       -x $rootfs/usr/bin/glxinfo && -x $rootfs/usr/bin/xdpyinfo ]] || {
+        echo 'MISSING: Arch GUI packages or local runtime' >&2; return 1;
+    }
+    # The selected shared-UID APK exposes its private directory to Termux.
+    # Prefer that local check: Package Manager queries can transiently fail
+    # from an interactive app shell even while the Activity is installed.
+    [[ -d /data/data/com.termux.x11 ]] || \
+      /system/bin/pm path --user 0 com.termux.x11 >/dev/null 2>&1 || {
+        echo 'MISSING: Termux:X11 Android app' >&2; return 1;
+      }
+}
+socket_ready() { [[ -S $base/usr/tmp/.X11-unix/X1 ]]; }
+display_ready() {
+    socket_ready && env -u LD_PRELOAD proot -0 -r "$rootfs" -b /dev -b /proc -b /sys \
+      -b "$base/usr/tmp:/tmp" /usr/bin/env -i DISPLAY="$display" PATH=/usr/bin:/bin \
+      xdpyinfo >/dev/null 2>&1
+}
+server_pid() { pidof "$server_name" 2>/dev/null | awk '{print $1}'; }
+server_alive() {
+    local pid
+    pid=$(server_pid) || return 1
+    [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
+}
+stop_server() {
+    local pid
+    # This is the shutdown method documented by Termux:X11 and also works
+    # when Android hides the app_process PID from an interactive Termux shell.
+    pkill termux-x11 2>/dev/null || true
+    sleep .5
+    for pid in $(pidof "$server_name" 2>/dev/null); do
+        kill -TERM "$pid" 2>/dev/null || true
+    done
+    for ((n=0;n<50;n++)); do server_alive || return 0; sleep .1; done
+    for pid in $(pidof "$server_name" 2>/dev/null); do
+        kill -KILL "$pid" 2>/dev/null || true
+    done
+    for ((n=0;n<20;n++)); do server_alive || return 0; sleep .1; done
+    return 1
+}
+start_server() {
+    local attempt pid
+    for attempt in 1 2; do
+        if display_ready; then return 0; fi
+        # A server whose filesystem socket was removed still owns the abstract
+        # listener. Stop that exact :1 process before recreating the endpoint.
+        if server_alive; then stop_server || return 1; fi
+        rm -f "$base/usr/tmp/.X11-unix/X1" "$base/usr/tmp/.tX1-lock"
+        : > "$state/xserver.log"
+        LD_PRELOAD=$base/usr/lib/libtermux-exec.so TERMUX_X11_DEBUG=1 \
+          nohup termux-x11 "$display" > "$state/xserver.log" 2>&1 < /dev/null &
+        for ((n=0;n<100;n++)); do
+            if display_ready; then
+                pid=$(server_pid 2>/dev/null || true)
+                [[ $pid =~ ^[0-9]+$ ]] && record "$pid" "$state/xserver.process" || \
+                  rm -f "$state/xserver.process"
+                return 0
+            fi
+            sleep .1
+        done
+        # Retry once: Android may publish the app_process PID after the first
+        # stale-listener check, which otherwise looks like a fresh failure.
+        server_alive && stop_server || true
+    done
+    echo 'ERROR: X server socket did not appear' >&2
+    tail -40 "$state/xserver.log" >&2
+    return 1
+}
+open_activity() {
+    am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity > "$state/activity-start.log" 2>&1
+}
+start_clients() {
+    if alive "$state/client.process"; then return 0; fi
+    : > "$state/client.log"
+    rm -f "$base/usr/tmp/archdroid-renderer.txt"
+    ARCHDROID_SESSION_LABEL=gui nohup setsid arch-start /usr/bin/env \
+      DISPLAY="$display" LIBGL_ALWAYS_SOFTWARE=true GALLIUM_DRIVER=llvmpipe \
+      /bin/sh -ec '
+          glxinfo -B > /tmp/archdroid-renderer.txt 2>&1
+          xclock -update 1 -geometry 480x480+80+80 -title "Arch Linux ARM — xclock" &
+          xeyes -geometry 480x320+1000+100 -title "Arch Linux ARM — pointer test" &
+          exec xterm -fa "DejaVu Sans Mono" -fs 20 -geometry 80x22+120+620 -title "Arch Linux ARM — keyboard test"
+        ' > "$state/client.log" 2>&1 < /dev/null &
+    record "$!" "$state/client.process"
+    for ((n=0;n<100;n++)); do
+        if alive "$state/client.process" && env -u LD_PRELOAD proot -0 -r "$rootfs" -b /dev -b /proc -b /sys \
+          -b "$base/usr/tmp:/tmp" /usr/bin/env -i DISPLAY="$display" PATH=/usr/bin:/bin \
+          xdpyinfo >/dev/null 2>&1; then return 0; fi
+        sleep .1
+    done
+    echo 'ERROR: X client did not connect' >&2
+    tail -40 "$state/client.log" >&2
+    return 1
+}
+stop_recorded() {
+    local file=$1 pid stamp
+    alive "$file" || return 0
+    read -r pid stamp < "$file"
+    alive "$file" && kill -TERM "$pid" 2>/dev/null || true
+    for ((n=0;n<50;n++)); do alive "$file" || return 0; sleep .1; done
+    return 1
+}
+case "$action" in
+arch-gui-restart)
+    "$base/usr/bin/arch-gui-stop" || exit 1
+    exec "$base/usr/bin/arch-gui-start"
+    ;;
+arch-gui-start)
+    probe || exit 1
+    start_server || exit 1
+    open_activity || exit 1
+    start_clients || exit 1
+    echo "STARTED DISPLAY=$display client=xclock,xeyes,xterm renderer=forced-software"
+    ;;
+arch-gui-stop)
+    arch-stop gui >/dev/null || { echo 'ERROR: X clients did not stop' >&2; exit 1; }
+    stop_recorded "$state/client.process" || { echo 'ERROR: client supervisor did not stop' >&2; exit 1; }
+    # Upstream documents these as distinct lifecycle operations.
+    timeout 5 am broadcast -a com.termux.x11.ACTION_STOP -p com.termux.x11 >/dev/null 2>&1 || true
+    stop_server || { echo 'ERROR: X server did not stop' >&2; exit 1; }
+    rm -f "$base/usr/tmp/.X11-unix/X1" "$base/usr/tmp/.tX1-lock"
+    rm -f "$state/client.process" "$state/xserver.process"
+    echo STOPPED
+    ;;
+arch-gui-status|arch-gui-doctor)
+    probe && echo 'Termux:X11: INSTALLED' || exit 1
+    display_ready && echo "DISPLAY: READY $display socket=$base/usr/tmp/.X11-unix/X1" || echo "DISPLAY: INACTIVE $display"
+    if display_ready; then
+        echo 'X server: ACTIVE'
+    elif server_alive; then
+        echo 'X server: ORPHANED (process without usable display)'
+    else
+        echo 'X server: INACTIVE'
+    fi
+    alive "$state/client.process" && echo 'X client: ACTIVE xclock,xeyes,xterm' || echo 'X client: INACTIVE'
+    if [[ -s $base/usr/tmp/archdroid-renderer.txt ]]; then
+        echo 'Renderer probe:'
+        grep -E 'direct rendering:|Accelerated:|OpenGL vendor string:|OpenGL renderer string:|OpenGL core profile version string:|OpenGL version string:' "$base/usr/tmp/archdroid-renderer.txt" || true
+    else
+        echo 'Renderer: UNKNOWN (no successful glxinfo probe)'
+    fi
+    if [[ $action == arch-gui-doctor ]]; then
+        echo 'Activity:'
+        dumpsys activity activities 2>/dev/null | grep -m1 'mResumedActivity\|topResumedActivity' || true
+        echo 'X server log:'; tail -20 "$state/xserver.log" 2>/dev/null || true
+        echo 'X client log:'; tail -20 "$state/client.log" 2>/dev/null || true
+    fi
+    ;;
+*) echo "Unknown command: $action" >&2; exit 2 ;;
+esac

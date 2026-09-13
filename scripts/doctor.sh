@@ -17,3 +17,10 @@ if adb shell pm path com.termux >/dev/null 2>&1; then
 else
     echo 'Linux userspace: SKIPPED (Termux not installed)'
 fi
+
+if adb shell pm path com.termux.x11 >/dev/null 2>&1; then
+    echo
+    "$(cd "$(dirname "$0")" && pwd)/display-doctor.sh"
+else
+    echo 'Termux:X11: MISSING'
+fi

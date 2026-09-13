@@ -1,0 +1,27 @@
+{
+  "termux_x11": {
+    "release": "Nightly Release 20260910",
+    "release_id": 312835705,
+    "source_commit": "53f8437326dbbe26b3756480aece7f604d2c1900",
+    "release_url": "https://github.com/termux/termux-x11/releases/tag/nightly",
+    "apk": {
+      "name": "termux-x11-universal-sharedUid-debug.apk",
+      "url": "https://github.com/termux/termux-x11/releases/download/nightly/termux-x11-universal-sharedUid-debug.apk",
+      "sha256": "b4a45aeabfe3ca5fc9801f3f5aaeee193bd0d52c508a81497f8d0c496844db9b",
+      "version_name": "1.03.01-53f8437-10.09.26",
+      "version_code": 15,
+      "signer_sha256": "b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1"
+    },
+    "companion": {
+      "name": "termux-x11-nightly-1.03.01-0-all.deb",
+      "url": "https://github.com/termux/termux-x11/releases/download/nightly/termux-x11-nightly-1.03.01-0-all.deb",
+      "sha256": "953b68e62b51c46f7f48e2816da04e6afa5ddfe72da3de4ae59c7dd2bb65e868",
+      "version": "1.03.01-0"
+    }
+  },
+  "guest": {
+    "display": ":1",
+    "packages": ["xorg-xclock", "xorg-xeyes", "xorg-xdpyinfo", "xorg-xev", "xorg-xwininfo", "xorg-fonts-misc", "ttf-dejavu", "xterm", "mesa-utils"],
+    "renderer_policy": "LIBGL_ALWAYS_SOFTWARE=true GALLIUM_DRIVER=llvmpipe"
+  }
+}

@@ -1,0 +1,5 @@
+2026-09-13 — Conferma utente in conversazione
+Alla domanda esplicita su xeyes/touch e scrittura in xterm:
+«sisi puoi chiudere la milestone direi. Passiamo alla milestone 5»
+Marker opzionale /tmp/archdroid-m4-input non recuperato.
+Non attribuire alla conferma un test separato della rotazione fisica.

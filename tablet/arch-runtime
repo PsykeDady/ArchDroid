@@ -26,7 +26,9 @@ case "$action" in
 arch-start)
     probe || exit 1
     if (($# == 0)); then set -- /bin/bash --noprofile --norc -i; fi
-    run=$(mktemp -d "$state/session-XXXXXXXX") || exit 1
+    label=${ARCHDROID_SESSION_LABEL:-shell}
+    [[ $label =~ ^[A-Za-z0-9_-]+$ ]] || { echo 'Invalid session label' >&2; exit 2; }
+    run=$(mktemp -d "$state/session-$label-XXXXXXXX") || exit 1
     printf '%s\n' "$(date -u +%FT%TZ) START tty=$(tty 2>/dev/null || true)" > "$run/events"
     printf 'command=' >> "$run/events"; printf '%q ' "$@" >> "$run/events"; echo >> "$run/events"
     printf '%s %s\n' "$$" "$(identity "$$")" > "$run/supervisor"
@@ -48,16 +50,18 @@ arch-start)
     exit "$result"
     ;;
 arch-stop)
+    label=${1:-}
+    [[ -z $label || $label =~ ^[A-Za-z0-9_-]+$ ]] || { echo 'Invalid session label' >&2; exit 2; }
     for run in "$state"/session-*; do
         [[ -d $run ]] || continue
+        [[ -z $label || ${run##*/} == session-$label-* ]] || continue
         if alive "$run/process"; then
             read -r pid stamp < "$run/process"
             touch "$run/stop-requested"
             # PRoot may wait for tracees despite TERM. Signal only tracees of
             # this verified PRoot instance; --kill-on-exit handles descendants.
-            for status in /proc/[0-9]*/status; do
-                tracer=$(awk '/^TracerPid:/ {print $2}' "$status" 2>/dev/null) || continue
-                if [[ $tracer == "$pid" ]] && alive "$run/process"; then
+            for status in $(grep -l -E "^TracerPid:[[:space:]]+$pid$" /proc/[0-9]*/status 2>/dev/null); do
+                if alive "$run/process"; then
                     tracee=${status%/status}; tracee=${tracee##*/}
                     kill -TERM "$tracee" 2>/dev/null || true
                 fi

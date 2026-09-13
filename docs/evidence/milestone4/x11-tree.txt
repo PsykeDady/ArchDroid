@@ -1,0 +1,17 @@
+  dimensions:    3000x1652 pixels (793x437 millimeters)
+
+xwininfo: Window id: 0x511 (the root window) (has no name)
+
+  Root window id: 0x511 (the root window) (has no name)
+  Parent window id: 0x0 (none)
+     3 children:
+     0x60000a (name in unsupported encoding COMPOUND_TEXT): ("xclock" "XClock")  480x480+80+80  +80+80
+        1 child:
+        0x60000b (has no name): ()  480x480+0+0  +81+81
+     0x20000a (name in unsupported encoding COMPOUND_TEXT): ("xeyes" "XEyes")  480x320+1000+100  +1000+100
+        1 child:
+        0x20000b (has no name): ()  480x320+0+0  +1001+101
+     0x40000c "@localhost:~": ("xterm" "XTerm")  1284x708+120+620  +120+620
+        1 child:
+        0x40001f (has no name): ()  1284x708+0+0  +121+621
+

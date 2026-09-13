@@ -278,6 +278,14 @@ Per esempio:
 - semplice client EGL/OpenGL;
 - altra primitive grafica appropriata all'architettura scelta.
 
+Implementazione scelta: Termux:X11 su `DISPLAY=:1`, `/tmp` condivisa con il
+guest PRoot e client Arch `xclock`, `xeyes`, `xterm`. Il baseline forza Mesa
+llvmpipe software e non abilita ancora alcun percorso GPU. I comandi locali
+sono `arch-gui-start`, `arch-gui-stop`, `arch-gui-status` e
+`arch-gui-doctor`; `arch-gui-restart` esegue un riavvio completo e gestito.
+PC e ADB servono per installazione e diagnostica, non per
+l'avvio normale.
+
 Lo scopo è isolare il display stack dal desktop environment.
 
 ---

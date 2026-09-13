@@ -1,0 +1,11 @@
+Termux:X11: INSTALLED
+DISPLAY: READY :1 socket=/data/data/com.termux/files/usr/tmp/.X11-unix/X1
+X server: ACTIVE
+X client: ACTIVE xclock,xeyes,xterm
+Renderer probe:
+direct rendering: Yes
+    Accelerated: no
+OpenGL vendor string: Mesa
+OpenGL renderer string: llvmpipe (LLVM 22.1.8, 128 bits)
+OpenGL core profile version string: 4.6 (Core Profile) Mesa 26.2.2-arch1.1
+OpenGL version string: 4.6 (Compatibility Profile) Mesa 26.2.2-arch1.1

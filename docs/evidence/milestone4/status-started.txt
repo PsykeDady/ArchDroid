@@ -1,0 +1,22 @@
+== Termux:X11 display ==
+Android app: INSTALLED
+versionName=1.03.01-53f8437-10.09.26
+Companion: termux-x11-nightly	1.03.01-0
+Termux:X11: INSTALLED
+DISPLAY: READY :1 socket=/data/data/com.termux/files/usr/tmp/.X11-unix/X1
+X server: ACTIVE
+X client: ACTIVE xclock,xeyes,xterm
+Renderer probe:
+direct rendering: Yes
+    Accelerated: no
+OpenGL vendor string: Mesa
+OpenGL renderer string: llvmpipe (LLVM 22.1.8, 128 bits)
+OpenGL core profile version string: 4.6 (Core Profile) Mesa 26.2.2-arch1.1
+OpenGL version string: 4.6 (Compatibility Profile) Mesa 26.2.2-arch1.1
+Activity:
+X server log:
+X client log:
+Warning: Missing charsets in String to FontSet conversion
+Android process/activity:
+u0_a382      26056     1   18285180 212868 0                   0 S termux-x11 com.termux.x11 :1
+No legacy-drawing/force-bgra flags are configured.

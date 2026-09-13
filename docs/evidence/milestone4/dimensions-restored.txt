@@ -1,0 +1,1 @@
+  dimensions:    3000x1652 pixels (793x437 millimeters)
