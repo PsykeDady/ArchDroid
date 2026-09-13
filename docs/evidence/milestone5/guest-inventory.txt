@@ -1,0 +1,6 @@
+aarch64
+mesa 1:26.2.2-1
+mesa-utils 9.0.0-7
+ls: cannot access '/usr/share/vulkan/icd.d': No such file or directory
+ls: cannot access '/dev/dri/*': No such file or directory
+crw-rw-rw- 1 alarm alarm 471, 0 Jul 11 16:19 /dev/kgsl-3d0

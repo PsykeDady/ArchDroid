@@ -1,0 +1,6 @@
+android-vulkan exit=0
+guest-inventory exit=2
+glx-baseline exit=0
+glx-default exit=0
+egl-baseline exit=2
+guest-vulkan exit=127

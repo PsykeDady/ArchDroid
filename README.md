@@ -43,3 +43,7 @@ Avvio locale verificato anche manualmente senza cavo: aprire Termux e digitare
 Comandi locali e prova senza USB sono descritti in [Avvio locale](docs/tablet-local-start.md).
 
 La cattura schermo è diagnostica opzionale: `screenshot-status.txt` distingue CAPTURED da UNAVAILABLE. Un PASS del ciclo certifica build/installazione/esecuzione/log/JNI, non il contenuto visivo del display.
+
+La [diagnostica GPU della Milestone 5](docs/milestone-5-gpu.md) si esegue con
+`./scripts/gpu-doctor.sh`: distingue OpenGL/EGL del guest da Vulkan Android.
+Il renderer Linux rilevato è llvmpipe software anche senza forzatura.
