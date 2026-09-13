@@ -47,3 +47,7 @@ La cattura schermo è diagnostica opzionale: `screenshot-status.txt` distingue C
 La [diagnostica GPU della Milestone 5](docs/milestone-5-gpu.md) si esegue con
 `./scripts/gpu-doctor.sh`: distingue OpenGL/EGL del guest da Vulkan Android.
 Il renderer Linux rilevato è llvmpipe software anche senza forzatura.
+
+La [Milestone 6 Wayland minimale](docs/milestone-6-wayland.md) è in collaudo:
+`arch-wayland-start` avvia Weston con Qt Wayland; `arch-wayland-stop` torna
+al solo server X11. La diagnostica remota è `./scripts/wayland-doctor.sh`.

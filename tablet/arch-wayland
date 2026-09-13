@@ -1,0 +1,46 @@
+#!/data/data/com.termux/files/usr/bin/bash
+set -euo pipefail
+export PATH=/data/data/com.termux/files/usr/bin:/system/bin
+export HOME=/data/data/com.termux/files/home
+state="$HOME/.local/state/archdroid/wayland"
+mkdir -p "$state"
+action=${0##*/}
+case "$action" in
+arch-wayland-start)
+    arch-gui-start
+    arch-stop gui
+    if arch-start /bin/sh -c 'XDG_RUNTIME_DIR=/tmp/archdroid-wayland WAYLAND_DISPLAY=wayland-arch timeout 3 wayland-info >/dev/null 2>&1'; then
+        echo 'Wayland already active'; exit 0
+    fi
+    ARCHDROID_SESSION_LABEL=wayland nohup setsid arch-start /bin/sh -ec '
+        export DISPLAY=:1 XDG_RUNTIME_DIR=/tmp/archdroid-wayland WAYLAND_DISPLAY=wayland-arch
+        export LIBGL_ALWAYS_SOFTWARE=true GALLIUM_DRIVER=softpipe
+        mkdir -p "$XDG_RUNTIME_DIR"
+        chmod 700 "$XDG_RUNTIME_DIR"
+        weston --backend=x11 --renderer=gl --socket=wayland-arch --width=1600 --height=1000 --idle-time=0 --no-config > /tmp/archdroid-wayland/weston.log 2>&1 &
+        compositor=$!
+        trap "kill $compositor 2>/dev/null || true" EXIT
+        n=0
+        until wayland-info >/tmp/archdroid-wayland/protocols.txt 2>/dev/null; do
+            kill -0 "$compositor"
+            n=$((n+1)); test "$n" -lt 60
+            sleep 1
+        done
+        weston-terminal > /tmp/archdroid-wayland/terminal.log 2>&1 &
+        QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND=software WAYLAND_DEBUG=1 /usr/lib/qt6/bin/designer > /tmp/archdroid-wayland/qt.log 2>&1 &
+        wait "$compositor"
+    ' > "$state/session.log" 2>&1 < /dev/null &
+    echo 'Wayland starting; use arch-wayland-status for readiness'
+    ;;
+arch-wayland-stop)
+    arch-stop wayland
+    ;;
+arch-wayland-status)
+    arch-start /bin/sh -c '
+        export XDG_RUNTIME_DIR=/tmp/archdroid-wayland WAYLAND_DISPLAY=wayland-arch
+        timeout 5 wayland-info >/tmp/archdroid-wayland/protocols.txt 2>/dev/null && echo "Wayland: ACTIVE socket=wayland-arch" || echo "Wayland: INACTIVE"
+        tail -25 /tmp/archdroid-wayland/weston.log 2>/dev/null
+    '
+    ;;
+*) echo 'Use arch-wayland-start, arch-wayland-stop, arch-wayland-status'; exit 2 ;;
+esac
