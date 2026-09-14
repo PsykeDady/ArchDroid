@@ -4,6 +4,11 @@
 
 **Risultato raggiunto: 2. KGSL accessible but Turnip unavailable/failing.**
 
+Questa conclusione riguarda esclusivamente l'ICD `vulkan-freedreno` ufficiale
+Arch ARM testato qui. La successiva build privata esplicitamente KGSL ha
+superato quel limite; lo stato corrente e le prove sono in
+[turnip-kgsl.md](turnip-kgsl.md).
+
 Non è stato ottenuto Vulkan hardware nel guest; di conseguenza non sono stati
 tentati Zink né KWin/Plasma accelerati. La baseline `arch-plasma-start` rimane
 invariata: KWin 6.7.5 Wayland annidato su Termux:X11, compositing QPainter
