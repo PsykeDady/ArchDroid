@@ -51,3 +51,11 @@ Il renderer Linux rilevato è llvmpipe software anche senza forzatura.
 La [Milestone 6 Wayland minimale](docs/milestone-6-wayland.md) è in collaudo:
 `arch-wayland-start` avvia Weston con Qt Wayland; `arch-wayland-stop` torna
 al solo server X11. La diagnostica remota è `./scripts/wayland-doctor.sh`.
+
+## Plasma Wayland sperimentale
+
+Plasma e Konsole sono ora visualizzabili sul tablet con KWin Wayland annidato
+in Termux:X11. Il compositore misurato è **QPainter software**. Da Termux:
+`arch-plasma-start`, `arch-plasma-status`, `arch-plasma-stop`.
+Dal PC: `./scripts/plasma-doctor.sh`. Preparazione, evidenze e limiti della
+sessione sono in [docs/plasma-progress.md](docs/plasma-progress.md).

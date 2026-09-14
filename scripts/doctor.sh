@@ -24,3 +24,7 @@ if adb shell pm path com.termux.x11 >/dev/null 2>&1; then
 else
     echo 'Termux:X11: MISSING'
 fi
+
+if adb shell run-as com.termux test -f files/home/arch-rootfs/usr/local/bin/archdroid-plasma-probe; then
+    bash "$(dirname "$0")/plasma-doctor.sh" || echo 'Plasma: INACTIVE or DEGRADED (see probe output)'
+fi

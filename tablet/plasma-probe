@@ -1,0 +1,23 @@
+#!/bin/bash
+set -uo pipefail
+export DISPLAY=:1 XDG_RUNTIME_DIR=/tmp/archdroid-plasma WAYLAND_DISPLAY=wayland-plasma
+echo "DISPLAY=$DISPLAY WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
+pacman -Q kwin plasma-workspace plasma-desktop konsole || exit 1
+test -r /usr/local/lib/archdroid-udev-nested.so || { echo 'Compatibility shim: MISSING'; exit 1; }
+if ! timeout 5 wayland-info >/dev/null 2>&1; then
+    echo 'KWin Wayland: INACTIVE (socket absent or unresponsive)'
+    exit 1
+fi
+echo 'KWin Wayland: ACTIVE (protocol roundtrip)'
+export DBUS_SESSION_BUS_ADDRESS="$(cat "$XDG_RUNTIME_DIR/bus-address" 2>/dev/null)"
+if [[ -z $DBUS_SESSION_BUS_ADDRESS ]]; then echo 'Session bus: UNKNOWN'; exit 1; fi
+timeout 5 qdbus6 org.kde.KWin /KWin supportInformation >"$XDG_RUNTIME_DIR/support.txt" || exit 1
+grep -E '^(Compositing|OpenGL|GLSL|Driver:|Operation Mode|Name: KWin::)' "$XDG_RUNTIME_DIR/support.txt" || true
+failed=0
+for service in org.kde.plasmashell org.kde.ActivityManager; do
+    if timeout 5 dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:"$service" | grep -q 'boolean true'; then
+        echo "$service: ACTIVE"
+    else echo "$service: INACTIVE"; failed=1; fi
+done
+echo 'Visual appearance and physical input require a separate display check.'
+exit "$failed"

@@ -1,0 +1,51 @@
+#!/data/data/com.termux/files/usr/bin/bash
+set -euo pipefail
+export PATH=/data/data/com.termux/files/usr/bin:/system/bin
+state=/data/data/com.termux/files/home/.local/state/archdroid/plasma
+mkdir -p "$state"
+case "${0##*/}" in
+arch-plasma-stop) arch-stop plasma ;;
+arch-plasma-status)
+ set +e
+ arch-start /bin/bash -c '
+ export XDG_RUNTIME_DIR=/tmp/archdroid-plasma WAYLAND_DISPLAY=wayland-plasma
+ timeout 5 wayland-info >/dev/null 2>&1 || { echo "KWin Wayland: INACTIVE"; exit 1; }
+ report=$XDG_RUNTIME_DIR/health.log
+ test -f "$report" || { echo "Health report: PENDING"; exit 1; }
+ cat "$report"
+ stamp=$(sed -n "s/^TIMESTAMP=//p" "$report")
+ [[ $stamp =~ ^[0-9]+$ ]] || exit 1
+ age=$(( $(date +%s) - stamp ))
+ (( age >= 0 && age <= 30 )) || { echo "Health report: STALE age=$age"; exit 1; }
+ grep -q "^RESULT=0$" "$report"
+ ' 2>&1 | tee "$state/status.new"
+ result=${PIPESTATUS[0]}
+ printf 'STATUS_RESULT=%s\n' "$result" >>"$state/status.new"
+ mv "$state/status.new" "$state/status.log"
+ exit "$result"
+ ;;
+arch-plasma-start|arch-kwin-start)
+ mode=minimal
+ [[ ${0##*/} == arch-plasma-start ]] && mode=plasma
+ arch-gui-start
+ arch-stop gui
+ arch-stop wayland
+ arch-stop plasma
+ health=/data/data/com.termux/files/usr/tmp/archdroid-plasma/health.log
+ rm -f "$health"
+ ARCHDROID_SESSION_LABEL=plasma nohup setsid arch-start dbus-run-session -- /usr/local/bin/archdroid-plasma-session "$mode" >"$state/session.log" 2>&1 </dev/null &
+ for ((n=0;n<90;n++)); do
+     if [[ -f $health ]]; then
+         if grep -q '^RESULT=0$' "$health" || [[ $mode == minimal ]] && grep -q '^KWin Wayland: ACTIVE' "$health"; then
+             echo "READY $mode; arch-plasma-stop to stop, arch-plasma-status for diagnostics"
+             exit 0
+         fi
+     fi
+     sleep 1
+ done
+ echo "ERROR: $mode did not become ready; see $state/session.log" >&2
+ tail -20 "$state/session.log" >&2
+ exit 1
+ ;;
+*) exit 2 ;;
+esac
