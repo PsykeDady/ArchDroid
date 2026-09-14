@@ -59,3 +59,11 @@ in Termux:X11. Il compositore misurato è **QPainter software**. Da Termux:
 `arch-plasma-start`, `arch-plasma-status`, `arch-plasma-stop`.
 Dal PC: `./scripts/plasma-doctor.sh`. Preparazione, evidenze e limiti della
 sessione sono in [docs/plasma-progress.md](docs/plasma-progress.md).
+
+## Milestone 5 — GPU
+
+Il probe ha raggiunto **KGSL accessibile, ma Turnip Vulkan non inizializza un
+physical device nel guest**. Zink e KWin GPU non sono stati tentati; Plasma
+resta su QPainter software. Dettagli, stop condition e comandi riproducibili:
+[docs/gpu-progress.md](docs/gpu-progress.md). Eseguire `./scripts/gpu-doctor.sh`
+per una raccolta separata di Android, KGSL, GL/EGL, Vulkan e KWin.
