@@ -10,7 +10,7 @@ mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 printf '%s\n' "$DBUS_SESSION_BUS_ADDRESS" >"$XDG_RUNTIME_DIR/bus-address"
 export WAYLAND_DISPLAY=wayland-plasma
-kwin_wayland --x11-display=:1 --socket=wayland-plasma --width=1600 --height=1000 --no-lockscreen >"$XDG_RUNTIME_DIR/kwin.log" 2>&1 &
+kwin_wayland --x11-display=:1 --socket=wayland-plasma --width=3000 --height=1652 --no-lockscreen >"$XDG_RUNTIME_DIR/kwin.log" 2>&1 &
 kwin_pid=$!
 trap 'kill "$kwin_pid" 2>/dev/null || true' EXIT
 for ((n=0;n<60;n++)); do
