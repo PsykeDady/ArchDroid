@@ -28,12 +28,14 @@ mkdir -p \"\$work\"
 if [ ! -f \"\$archive\" ]; then curl -fL --retry 3 -o \"\$archive\" '$SOURCE_URL'; fi
 printf '%s  %s\\n' '$MESA_SHA256' \"\$archive\" | sha256sum -c -
 if [ ! -d \"\$source\" ]; then tar -C \"\$work\" -xf \"\$archive\"; fi
-if [ ! -f \"\$build/build.ninja\" ]; then
-  meson setup \"\$build\" \"\$source\" --prefix=\"\$prefix\" --libdir=lib --buildtype=release \\
-    -Dplatforms=x11 -Dgallium-drivers= -Dvulkan-drivers=freedreno \\
+if [ ! -f \"\$build/build.ninja\" ] || [ ! -f \"\$build/.archdroid-zink\" ]; then
+  if [ -f \"\$build/build.ninja\" ]; then wipe=--wipe; else wipe=; fi
+  meson setup \"\$build\" \"\$source\" \$wipe --prefix=\"\$prefix\" --libdir=lib --buildtype=release \\
+    -Dplatforms=x11 -Dgallium-drivers=zink -Dvulkan-drivers=freedreno \\
     -Dfreedreno-kmds=kgsl -Dllvm=disabled -Dshared-llvm=disabled \\
-    -Dglvnd=disabled -Degl=disabled -Dglx=disabled -Dopengl=false -Dgles1=disabled -Dgles2=disabled \\
+    -Dglvnd=disabled -Degl=enabled -Dglx=dri -Dopengl=true -Dgles1=disabled -Dgles2=enabled \\
     -Dgbm=disabled -Dbuild-tests=false
+  touch \"\$build/.archdroid-zink\"
 fi
 ninja -C \"\$build\"
 ninja -C \"\$build\" install
