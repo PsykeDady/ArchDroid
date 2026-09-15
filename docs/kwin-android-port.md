@@ -1,0 +1,57 @@
+# Milestone 9 — Anland/KWin port boundary
+
+**Status: B — bridge build succeeded; KWin port is gated before compilation.**  This document starts from `8eff966`; the installed recovery baseline remains KWin 6.7.5, `KWin::X11WindowedBackend`, QPainter and Termux:X11.
+
+## Frozen inputs
+
+| Component | Version / immutable revision |
+| --- | --- |
+| Arch KWin, Plasma Workspace/Desktop, LayerShellQt | 6.7.5-1 |
+| Qt base / Qt Wayland | 6.11.2-3 / 6.11.2-1 |
+| Wayland / Mesa | 1.26.0-1 / 26.2.2-1 |
+| private Turnip Mesa | 26.2.2, KGSL build from Milestone 6 |
+| Anland Termux | tag 5.13.3, `b8568c1a5e0f1de46db288b3e05a2aba26c6f8c8` |
+| Anland KWin packaging | tag `anland-5.13-debian-4_6.3.6-95`, `beea4c3d22f08100b1b3acda1bd502e87bb1a347` |
+| KWin source reviewed | official `kwin-6.7.5.tar.xz`, SHA-256 `6baa910b732d93c48c90f9c1cc685cc93d0b8de0cdf138c24192c045bc3a48e2` |
+
+The Anland KWin patch was written for 6.3.6, not for 6.7.5. A dry run imports every new Anland backend source and all `main_wayland.cpp` hunks; only the optional `InputMethod::commitText` hunk rejects. The required no-DRM patch fails where 6.7 moved `platformsupport/scenes/opengl/abstract_egl_backend.cpp`. This is a source-porting gate, not a glibc/Bionic ABI failure.
+
+## Patch inventory
+
+| Area / patch | Classification | Why |
+| --- | --- | --- |
+| Anland backend, EGL backend, output, display producer, protocol and socket utilities | **REQUIRED** | Native KWin output and daemon protocol. |
+| `main_wayland` `--anland` and `ANLAND_SOCKET` | **REQUIRED** | Selects the experimental backend. |
+| `ANLAND_NO_DRM_DEVICE`, EglDisplay, dmabuf feedback and Wayland-server null guards | **REQUIRED** | Guest has KGSL but no usable `/dev/dri` render device. Must be ported to KWin 6.7 APIs. |
+| backend input and `InputMethod::commitText` | **PROBABLY REQUIRED** for usable desktop; deferred | Not needed for producer handshake or first frame. |
+| QPA no-DRM software fallback | **PROBABLY REQUIRED** | Relevant only while bringing up a no-DRM KWin; not evaluated yet. |
+| reconnect hardening | **OPTIONAL** now | Lifecycle work is explicitly out of scope. |
+| screencast memfd fallback | **UNRELATED** | No screencast target. |
+| PipeWire audio and camera | **UNRELATED** | Audio/camera are out of scope and can be removed from the minimal CMake target. |
+
+## ABI and IPC boundary
+
+```mermaid
+flowchart LR
+  K[KWin / Arch glibc\nprivate prefix] -->|AF_UNIX SOCK_STREAM\npacked control/data + SCM_RIGHTS| D[Anland relay daemon\nTermux / Bionic]
+  D -->|same UNIX socket, compatible bridge Binder FD| A[Anland Android Activity]
+  A -->|ANativeWindow buffers\ndma-buf + acquire/release fences| S[Android SurfaceFlinger]
+```
+
+The daemon only relays. The control handshake is producer hello (2), consumer hello (1), screen info (7), then FD pickup (9)/ready (10). The Android consumer sends five descriptors: buffer-ready, render fence, data socket, shared-memory selected-buffer index, and audio socket. It sends up to eight Android `ANativeWindow` dma-buf descriptors and `buf_info` metadata over the data socket. Input travels in the reverse data channel.
+
+This keeps glibc and Bionic separate: no Bionic library is loaded by KWin. The concrete Android consumer obtains the primary buffer FD from an opaque `ANativeWindowBuffer` native handle, then passes it through `SCM_RIGHTS`; it is therefore Android-version fragile and needs an isolated Activity. `AHardwareBuffer` is not the primary display transport in this implementation. No root, SELinux change, bootloader change or DRM render node is assumed.
+
+## Evidence and reproducibility
+
+`scripts/build-anland-bridge.sh` clones the frozen GPL-3.0-or-later Anland source and cross-builds only `termux/anland/anland.c` with NDK 27 API 30. It produced an arm64 Bionic daemon (SHA-256 `a11781aa1b89a0982a90f91c37429cd4138e22cd7add184a5d4a634943df80f8`). `scripts/anland-bridge-start.sh` installs it only as `anland-archdroid-daemon` under Termux private storage and opens an isolated socket. The device reported `arm64-v8a`, SELinux `Enforcing`, daemon PID 9411 and a listening socket.
+
+`scripts/anland-protocol-probe.sh` is a new GPL producer-hello probe compiled inside the Arch guest. It reaches the relay over the guest's `/tmp` bind mount. It correctly waits for `SCREEN_INFO`: no Activity/consumer was installed or started, so a full handshake or FD transfer cannot honestly be claimed. An attempted source-only compatible APK build did not finish within 60 seconds with host Gradle 9.7.1; Anland pins Gradle 9.6.0 and NDK 29.0.14206865 while this workstation has NDK 27.0.12077973. No APK was installed.
+
+## Private KWin build gate
+
+`scripts/build-kwin-android.sh` reproducibly stages KWin 6.7.5 and reports the two port points. It deliberately does not install or replace `/usr/bin/kwin_wayland`. The next minimum falsifiable task is a narrow 6.7 port of the five no-DRM hunks and a CMake target stripped to the display-only backend; only then build it under `/root/.local/archdroid-kwin/` and run the existing producer probe through KWin.
+
+The baseline was rechecked after the daemon experiment: KWin Wayland ACTIVE, `KWin::X11WindowedBackend`, QPainter, plasmashell ACTIVE, `RESULT=0`.
+
+Sources: [Anland source and developer material](https://github.com/lfdevs/anland-termux), [KWin 6.7.5 release](https://download.kde.org/stable/plasma/6.7.5/), [Termux GPU packaging](https://github.com/termux/termux-packages/blob/master/packages/mesa/build.sh).
