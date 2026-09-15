@@ -1,0 +1,19 @@
+diff -ruN /tmp/kwin-6.7.5-anland-nodrm/src/inputmethod.cpp /tmp/kwin-6.7.5-anland-inputmethod/src/inputmethod.cpp
+--- a/src/inputmethod.cpp	2026-09-08 12:53:35.000000000 +0200
++++ b/src/inputmethod.cpp	2026-09-15 22:20:52.878927029 +0200
+@@ -503,6 +503,15 @@
+     }
+ }
+ 
++void InputMethod::commitText(const QString &text)
++{
++    if (text.isEmpty()) {
++        return;
++    }
++    // Keep the same routing and serial ownership as a zwp_input_method_v1 commit.
++    commitString(m_serial++, text);
++}
++
+ void InputMethod::commitString(quint32 serial, const QString &text)
+ {
+     if (auto t2 = waylandServer()->seat()->textInputV2(); t2 && t2->isEnabled()) {

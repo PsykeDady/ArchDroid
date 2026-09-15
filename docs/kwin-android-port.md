@@ -41,6 +41,12 @@ The Anland KWin patch was written for 6.3.6, not for 6.7.5. A dry run imports ev
 
 The patch is [0001-anland-no-drm-6.7.5.patch](/home/psykedady/Sviluppo/ArchDroid/patches/kwin-6.7.5-anland/0001-anland-no-drm-6.7.5.patch). It does **not** select EGL platform/device, allocate Android buffers, import dma-bufs, create native fences, or present a frame. Those remain responsibilities of the Anland EGL backend and bridge after this compile-only milestone.
 
+## InputMethod compatibility patch
+
+`0002-anland-inputmethod-6.7.5.patch` is deliberately separate. The Anland patch exposes `InputMethod::commitText()` so Android committed text uses KWin's existing `commitString()` routing. In KWin 6.3.6 the implementation hunk was anchored after the older `keysymReceived()` signature; KWin 6.7.5 added the modifiers argument and moved that code. The routing API itself remains `commitString(quint32, const QString &)`. The minimal port adds only the missing implementation before that function; the public declaration was already applied cleanly by the frozen Anland patch.
+
+Future requirement, not implemented: after provisioning stabilizes, Android onboarding must ask for and validate a Linux username, create the normal Arch account and home directory, configure ownership/groups/environment, and run Plasma as that user. Root remains limited to provisioning and administration.
+
 ## ABI and IPC boundary
 
 ```mermaid
