@@ -75,12 +75,10 @@ copia binari Bionic. [Ricetta Mesa Termux](https://github.com/termux/termux-pack
 
 `zink-run.sh` imposta solo per il processo: `LD_LIBRARY_PATH`,
 `LIBGL_DRIVERS_PATH`, `VK_DRIVER_FILES`, `MESA_LOADER_DRIVER_OVERRIDE=zink`,
-`GALLIUM_DRIVER=zink`, `DISPLAY=:1` e `XDG_RUNTIME_DIR=/tmp`. Imposta inoltre
-`MESA_VK_WSI_DEBUG=sw`: e' il fallback WSI necessario per inizializzare EGL
-X11 in questo stack senza DRI3. Non e' un'impostazione globale e non e' una
-prova di rendering software: il renderer e il readback mostrati sopra sono
-Zink/Turnip/Adreno. Il percorso di presentazione puo' pero' usare una copia
-software, percio' non viene dichiarato accelerato.
+`GALLIUM_DRIVER=zink`, `DISPLAY=:1` e `XDG_RUNTIME_DIR=/tmp`. Il launcher non
+imposta workaround WSI: il successivo test controllato con e senza
+`MESA_VK_WSI_DEBUG=sw` non ha cambiato il frame nero, quindi la variabile e'
+stata rimossa. Il renderer e il readback restano Zink/Turnip/Adreno.
 
 `zink-doctor.sh` confronta llvmpipe e il candidate, raccoglie `eglinfo` su
 surfaceless e X11, traccia `openat,ioctl` e compila/esegue il probe pbuffer.
@@ -95,8 +93,9 @@ documenta il comportamento. GLX fallisce prima con `DRI3 not available`.
 
 Quindi il risultato non e' **E**: il rendering OpenGL hardware e' dimostrato,
 mentre la presentazione EGL/OpenGL attraverso Termux:X11 non e' ancora
-certificata. Non sono stati applicati workaround globali o modifiche a
-Termux:X11; investigare quel bridge e' lavoro separato.
+certificata. L'isolamento successivo e' documentato in
+[zink-x11-presentation.md](zink-x11-presentation.md). Non sono stati applicati
+workaround globali o modifiche a Termux:X11.
 
 ## Integrita' della baseline
 

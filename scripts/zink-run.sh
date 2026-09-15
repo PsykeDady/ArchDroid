@@ -14,5 +14,5 @@ icd=\$(find \"\$prefix/share/vulkan/icd.d\" -name '*freedreno*.json' -type f | h
 test -f \"\$prefix/lib/libEGL.so.1\" && test -n \"\$icd\"
 export DISPLAY=:1 XDG_RUNTIME_DIR=/tmp LD_LIBRARY_PATH=\"\$prefix/lib\"
 export LIBGL_DRIVERS_PATH=\"\$prefix/lib/dri\" VK_DRIVER_FILES=\"\$icd\"
-export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink MESA_VK_WSI_DEBUG=sw
+export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink
 exec $command"
