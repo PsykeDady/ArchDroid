@@ -1,0 +1,133 @@
+diff -ruN /tmp/kwin-6.7.5-anland-port/src/backends/anland/anland_backend.cpp /tmp/kwin-6.7.5-anland-nodrm/src/backends/anland/anland_backend.cpp
+--- a/src/backends/anland/anland_backend.cpp	2026-09-15 21:39:33.302492651 +0200
++++ b/src/backends/anland/anland_backend.cpp	2026-09-15 22:04:11.179392446 +0200
+@@ -51,6 +51,12 @@
+  * backend does), then the standard render node — which on the kgsl/turnip stack
+  * is the msm node exposed at /dev/dri/renderD128.
+  */
++static bool noDrmDeviceRequested()
++{
++    const QByteArray value = qgetenv("ANLAND_NO_DRM_DEVICE").trimmed().toLower();
++    return value == "1" || value == "true" || value == "yes" || value == "on";
++}
++
+ static std::unique_ptr<DrmDevice> openRenderDevice()
+ {
+     const QString override = qEnvironmentVariable("ANLAND_DRM_DEVICE");
+@@ -127,12 +133,15 @@
+         return false;
+     }
+ 
+-    // KWin dereferences renderBackend->drmDevice() during OpenGL compositor
+-    // setup; without a real device it segfaults. Open one up front.
+-    m_drmDevice = openRenderDevice();
+-    if (!m_drmDevice) {
+-        qCWarning(KWIN_ANLAND) << "no usable DRM render device; cannot bring up OpenGL compositing";
+-        return false;
++    m_noDrmDeviceMode = noDrmDeviceRequested();
++    if (m_noDrmDeviceMode) {
++        qCWarning(KWIN_ANLAND) << "ANLAND_NO_DRM_DEVICE enabled; using surfaceless EGL without a KWin DrmDevice";
++    } else {
++        m_drmDevice = openRenderDevice();
++        if (!m_drmDevice) {
++            qCWarning(KWIN_ANLAND) << "no usable DRM render device; cannot bring up OpenGL compositing";
++            return false;
++        }
+     }
+ 
+     m_inputDevice = std::make_unique<AnlandInputDevice>();
+diff -ruN /tmp/kwin-6.7.5-anland-port/src/backends/anland/anland_backend.h /tmp/kwin-6.7.5-anland-nodrm/src/backends/anland/anland_backend.h
+--- a/src/backends/anland/anland_backend.h	2026-09-15 21:39:33.303817743 +0200
++++ b/src/backends/anland/anland_backend.h	2026-09-15 22:04:11.179486887 +0200
+@@ -62,6 +62,10 @@
+     {
+         return m_drmDevice.get();
+     }
++    bool noDrmDeviceMode() const
++    {
++        return m_noDrmDeviceMode;
++    }
+     AnlandInputDevice *inputDevice() const
+     {
+         return m_inputDevice.get();
+@@ -115,6 +119,7 @@
+ 
+     bool m_consumerReady = false;
+     bool m_inFallback = false;
++    bool m_noDrmDeviceMode = false;
+     // Last known clipboard text — used to de-duplicate (KWin changed -> we sent ->
+     // consumer sets the same text on Android -> consumer sends back to KWin).
+     // QByteArray is trivially sent over the data channel as UTF-8.
+diff -ruN /tmp/kwin-6.7.5-anland-port/src/opengl/eglbackend.cpp /tmp/kwin-6.7.5-anland-nodrm/src/opengl/eglbackend.cpp
+--- a/src/opengl/eglbackend.cpp	2026-09-08 12:53:35.000000000 +0200
++++ b/src/opengl/eglbackend.cpp	2026-09-15 22:04:11.179617030 +0200
+@@ -122,7 +122,25 @@
+         return;
+     }
+     DrmDevice *scanoutDevice = drmDevice();
+-    Q_ASSERT(scanoutDevice);
++
++    // Normal backends need a scanout DRM device. The Anland backend may use
++    // Android-owned dma-bufs with no guest DRM node, so retain EGL formats and
++    // advertise device id 0 instead of dereferencing a null DrmDevice.
++    if (!scanoutDevice) {
++        const auto formats = m_renderDevice->eglDisplay()->nonExternalOnlySupportedDrmFormats();
++        if (!formats.isEmpty()) {
++            m_tranches.append({
++                .device = m_renderDevice->eglDisplay()->renderDevNode().value_or(0),
++                .flags = {},
++                .formatTable = formats,
++            });
++            auto *dmabuf = waylandServer()->linuxDmabuf();
++            dmabuf->setRenderBackend(this);
++            dmabuf->setSupportedFormatsWithModifiers(m_tranches);
++        }
++        waylandServer()->setRenderBackend(this);
++        return;
++    }
+ 
+     auto filterFormats = [this](std::optional<uint32_t> bpc, bool withExternalOnlyYUV) {
+         FormatModifierMap set;
+diff -ruN /tmp/kwin-6.7.5-anland-port/src/opengl/egldisplay.cpp /tmp/kwin-6.7.5-anland-nodrm/src/opengl/egldisplay.cpp
+--- a/src/opengl/egldisplay.cpp	2026-09-08 12:53:35.000000000 +0200
++++ b/src/opengl/egldisplay.cpp	2026-09-15 22:04:11.179546031 +0200
+@@ -95,6 +95,10 @@
+ 
+ static std::optional<dev_t> devIdForFileName(const QString &path)
+ {
++    // Anland's no-DRM backend deliberately has no render-node pathname.
++    if (path.isEmpty()) {
++        return std::nullopt;
++    }
+     auto device = DrmDevice::open(path);
+     if (device) {
+         return device->deviceId();
+diff -ruN /tmp/kwin-6.7.5-anland-port/src/wayland_server.cpp /tmp/kwin-6.7.5-anland-nodrm/src/wayland_server.cpp
+--- a/src/wayland_server.cpp	2026-09-08 12:53:35.000000000 +0200
++++ b/src/wayland_server.cpp	2026-09-15 22:04:11.179762641 +0200
+@@ -863,7 +863,15 @@
+ 
+ void WaylandServer::setRenderBackend(RenderBackend *backend)
+ {
+-    if (backend->drmDevice()->supportsSyncObjTimelines()) {
++    DrmDevice *drmDevice = backend->drmDevice();
++    if (!drmDevice) {
++        if (m_linuxDrmSyncObj) {
++            m_linuxDrmSyncObj->remove();
++            m_linuxDrmSyncObj = nullptr;
++        }
++        return;
++    }
++    if (drmDevice->supportsSyncObjTimelines()) {
+         // ensure the DRM_IOCTL_SYNCOBJ_EVENTFD ioctl is supported
+         const auto linuxVersion = linuxKernelVersion();
+         if (linuxVersion < Version(6, 6)) {
+@@ -874,7 +882,7 @@
+             return;
+         }
+         if (!m_linuxDrmSyncObj) {
+-            m_linuxDrmSyncObj = new LinuxDrmSyncObjV1Interface(m_display, m_display, backend->drmDevice());
++            m_linuxDrmSyncObj = new LinuxDrmSyncObjV1Interface(m_display, m_display, drmDevice);
+         }
+     } else if (m_linuxDrmSyncObj) {
+         m_linuxDrmSyncObj->remove();

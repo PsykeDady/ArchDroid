@@ -29,6 +29,18 @@ The Anland KWin patch was written for 6.3.6, not for 6.7.5. A dry run imports ev
 | screencast memfd fallback | **UNRELATED** | No screencast target. |
 | PipeWire audio and camera | **UNRELATED** | Audio/camera are out of scope and can be removed from the minimal CMake target. |
 
+## KWin 6.7.5 no-DRM mapping
+
+| Anland/KWin 6.3.6 | KWin 6.7.5 | Purpose | Port status |
+| --- | --- | --- | --- |
+| `anland_backend.cpp::initialize` | same function | Honor `ANLAND_NO_DRM_DEVICE`; skip only render-node opening. | Ported |
+| `anland_backend.h` state/accessor | same class | Retain explicit no-DRM state. | Ported |
+| `egldisplay.cpp::devIdForFileName` | same function | Empty render-node path means no DRM `dev_t`, not an open failure. | Ported |
+| `AbstractEglBackend::initWayland` | `EglBackend::initWayland` in `src/opengl/eglbackend.cpp` | Avoid null scanout-device dereference; publish EGL formats as a device-id-zero dma-buf tranche. | Ported |
+| `WaylandServer::setRenderBackend` | same function | Do not create a DRM syncobj protocol global when no `DrmDevice` exists. | Ported |
+
+The patch is [0001-anland-no-drm-6.7.5.patch](/home/psykedady/Sviluppo/ArchDroid/patches/kwin-6.7.5-anland/0001-anland-no-drm-6.7.5.patch). It does **not** select EGL platform/device, allocate Android buffers, import dma-bufs, create native fences, or present a frame. Those remain responsibilities of the Anland EGL backend and bridge after this compile-only milestone.
+
 ## ABI and IPC boundary
 
 ```mermaid
