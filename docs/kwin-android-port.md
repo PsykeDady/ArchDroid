@@ -47,6 +47,19 @@ The patch is [0001-anland-no-drm-6.7.5.patch](/home/psykedady/Sviluppo/ArchDroid
 
 Future requirement, not implemented: after provisioning stabilizes, Android onboarding must ask for and validate a Linux username, create the normal Arch account and home directory, configure ownership/groups/environment, and run Plasma as that user. Root remains limited to provisioning and administration.
 
+## Milestone 9.1c build evidence
+
+**Classification: A — build fails: new gate identified.** `scripts/build-kwin-android.sh` staged the fully patched source under `/root/.local/archdroid-kwin/src` and invoked CMake with prefix `/root/.local/archdroid-kwin`. CMake identified GCC 16.1.1, Ninja, OpenGL and Wayland, then stopped before generating `build.ninja`:
+
+```
+Qt6WaylandClient could not be found because dependency
+Qt6WaylandGlobalPrivate could not be found.
+```
+
+This is a missing Qt private-development component in the guest build environment. It is neither a KWin 6.7 API incompatibility nor an error in patches `0001`/`0002`; no compiler, linker, install, runtime audit or smoke test was reached. Per the stop condition, no dependency was installed and no additional Anland/KWin patch was added.
+
+`scripts/kwin-android-doctor.sh` reports the Arch baseline separately from the experimental prefix, the frozen no-DRM marker, bridge/socket state, Activity package state, and that `SCREEN_INFO` is intentionally absent. It does not treat a source tree or failed configure as a working runtime.
+
 ## ABI and IPC boundary
 
 ```mermaid

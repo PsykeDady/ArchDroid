@@ -1,0 +1,15 @@
+Milestone 9.1c — first real private-build gate
+
+Command: scripts/build-kwin-android.sh
+Guest source: /root/.local/archdroid-kwin/src
+Guest prefix: /root/.local/archdroid-kwin
+Compiler: GCC 16.1.1
+
+CMake result: failure before build.ninja generation.
+
+Qt6WaylandClientConfig.cmake was found but reported Qt6WaylandClient_FOUND=FALSE:
+  Qt6WaylandGlobalPrivate_DIR is missing.
+
+Classification: dependency/build configuration gate.
+No compilation, linker step, install, KWin runtime, Anland backend smoke test,
+Android Activity, or Plasma experimental session was attempted.
