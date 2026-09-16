@@ -60,6 +60,10 @@ This is a missing Qt private-development component in the guest build environmen
 
 `scripts/kwin-android-doctor.sh` reports the Arch baseline separately from the experimental prefix, the frozen no-DRM marker, bridge/socket state, Activity package state, and that `SCREEN_INFO` is intentionally absent. It does not treat a source tree or failed configure as a working runtime.
 
+## Build dependency follow-up
+
+The initial Qt failure was a CMake lookup issue, not an absent package: Arch ARM `qt6-wayland 6.11.2-1` owns `Qt6WaylandGlobalPrivateConfig.cmake`. The private build now passes its official directory explicitly. The next configure gate was resolved by installing official guest packages `wayland-protocols 1.49-1` and `plasma-wayland-protocols 1.22.0-1`; no Qt/KDE replacement or downgrade was made. CMake then completed and generated Ninja files in the private prefix. Compilation is intentionally isolated there.
+
 ## ABI and IPC boundary
 
 ```mermaid

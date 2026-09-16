@@ -32,6 +32,6 @@ ARCHIVE=/tmp/archdroid-kwin-6.7.5-anland.tar.gz
 tar -C "$(dirname "$WORK")" -czf "$ARCHIVE" "$(basename "$WORK")"
 adb push "$ARCHIVE" /data/local/tmp/archdroid-kwin-6.7.5-anland.tar.gz >/dev/null
 termux_sh "set -eu; rm -rf files/home/arch-rootfs/root/.local/archdroid-kwin/src files/home/arch-rootfs/root/.local/archdroid-kwin/build; mkdir -p files/home/arch-rootfs/root/.local/archdroid-kwin; tar -C files/home/arch-rootfs/root/.local/archdroid-kwin -xzf /data/local/tmp/archdroid-kwin-6.7.5-anland.tar.gz; mv files/home/arch-rootfs/root/.local/archdroid-kwin/$(basename "$WORK") files/home/arch-rootfs/root/.local/archdroid-kwin/src"
-arch_exec "cmake -S $PREFIX/src -B $PREFIX/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX >$PREFIX/configure.log 2>&1"
+arch_exec "cmake -S $PREFIX/src -B $PREFIX/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX -DQt6WaylandGlobalPrivate_DIR=/usr/lib/cmake/Qt6WaylandGlobalPrivate -DQt6Svg_DIR=/usr/lib/cmake/Qt6Svg >$PREFIX/configure.log 2>&1"
 arch_exec "ninja -C $PREFIX/build install >$PREFIX/build.log 2>&1"
 echo "Installed private KWin under $PREFIX"
