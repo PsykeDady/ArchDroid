@@ -89,4 +89,18 @@ This keeps glibc and Bionic separate: no Bionic library is loaded by KWin. The c
 
 The baseline was rechecked after the daemon experiment: KWin Wayland ACTIVE, `KWin::X11WindowedBackend`, QPainter, plasmashell ACTIVE, `RESULT=0`.
 
+## Milestone 9.2 incremental port evidence
+
+`0004-anland-backend-api-6.7.5.patch` originally had an invalid hunk range.
+GNU patch returned success after applying only repaint, leaving the old Pipe and
+clipboard APIs. The private build script now uses atomic `git apply --check`
+for API-port patches and validates their expected final-source signatures.
+
+`0005-anland-output-api-6.7.5.patch` maps Anland's KWin 6.3.6 `Output` to
+KWin 6.7.5 `BackendOutput`, following the modern Virtual backend contract.
+The isolated `anland_output.cpp.o` compiled successfully in the existing
+private Ninja tree. The following isolated EGL-layer compile exposed the next
+distinct gate: remaining Output signal/repaint names, `FormatModifierMap`, and
+the new `RenderDevice`-based EGL ownership. It is pending a separate `0006`.
+
 Sources: [Anland source and developer material](https://github.com/lfdevs/anland-termux), [KWin 6.7.5 release](https://download.kde.org/stable/plasma/6.7.5/), [Termux GPU packaging](https://github.com/termux/termux-packages/blob/master/packages/mesa/build.sh).

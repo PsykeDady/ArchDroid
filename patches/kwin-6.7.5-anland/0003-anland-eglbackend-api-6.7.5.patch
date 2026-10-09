@@ -1,0 +1,212 @@
+From: ArchDroid <noreply@archdroid.local>
+Subject: [PATCH] anland: port EGL backend API to KWin 6.7.5
+
+KWin 6.7 replaced AbstractEglBackend with EglBackend, replaced QRegion
+with Region in output rendering, and uses compatibleOutputLayers(). Preserve
+the Anland backend behavior while adapting these mechanical interface changes.
+
+--- a/src/backends/anland/anland_egl_backend.cpp
++++ b/src/backends/anland/anland_egl_backend.cpp
+@@ -16,7 +16,6 @@
+ #include "opengl/eglcontext.h"
+ #include "opengl/eglnativefence.h"
+ #include "opengl/glutils.h"
+-#include "platformsupport/scenes/opengl/basiceglsurfacetexture_wayland.h"
+ #include "utils/filedescriptor.h"
+ 
+ #include <drm_fourcc.h>
+@@ -46,7 +45,7 @@
+ }
+ 
+ AnlandEglLayer::AnlandEglLayer(AnlandOutput *output, AnlandEglBackend *backend)
+-    : OutputLayer(output)
++    : OutputLayer(output, OutputLayerType::Primary)
+     , m_backend(backend)
+     , m_output(output)
+     , m_display(backend->display())
+@@ -78,7 +77,7 @@
+         m_fbos[i].reset();
+         m_textures[i].reset();
+         m_renderTargets[i].reset();
+-        m_accumDamage[i] = QRegion();
++        m_accumDamage[i] = Region();
+     }
+     m_damageFlags = 0;
+     m_damageMask = 0;
+@@ -164,7 +163,7 @@
+         m_fbos[i] = std::move(fbo);
+         m_renderTargets[i].emplace(m_fbos[i].get());
+         // Freshly imported dmabuf has undefined contents: owe it a full repaint.
+-        m_accumDamage[i] = infiniteRegion();
++        m_accumDamage[i] = Region::infinite();
+     }
+ 
+     m_bufCount = count;
+@@ -181,10 +180,10 @@
+         // The cached RenderTarget captured the old transform; rebuild it so the
+         // renderer picks up the new content transform on the next doBeginFrame.
+         m_renderTargets[i].emplace(m_fbos[i].get());
+-        m_accumDamage[i] = infiniteRegion();
++        m_accumDamage[i] = Region::infinite();
+     }
+     m_damageFlags = m_damageMask;
+-    addRepaint(infiniteRegion());
++    addRepaint(Region::infinite());
+ }
+ 
+ std::optional<OutputLayerBeginFrameInfo> AnlandEglLayer::doBeginFrame()
+@@ -199,7 +198,7 @@
+     };
+ }
+ 
+-bool AnlandEglLayer::doEndFrame(const QRegion &renderedDeviceRegion, const QRegion &damagedDeviceRegion, OutputFrame *frame)
++bool AnlandEglLayer::doEndFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
+ {
+     glFlush(); // flush pending rendering commands into the dmabuf.
+     for (int i = 0; i < m_bufCount; i++)
+@@ -208,11 +207,11 @@
+     if (!damagedDeviceRegion.isEmpty())
+         m_damageFlags = m_damageMask;
+ 
+-    m_accumDamage[m_currentIndex] = QRegion();
++    m_accumDamage[m_currentIndex] = Region();
+ 
+     m_damageFlags &= ~(uint8_t)(1 << m_currentIndex);
+     if (m_damageFlags != 0)
+-        addRepaint(infiniteRegion());
++        addRepaint(Region::infinite());
+ 
+     // Instead of CPU-blocking on glFinish, create a fence for the just-submitted
+     // GPU work and hand it to the consumer (via the transport). The consumer passes
+@@ -234,7 +233,7 @@
+ }
+ 
+ AnlandEglBackend::AnlandEglBackend(AnlandBackend *b)
+-    : AbstractEglBackend()
++    : EglBackend()
+     , m_backend(b)
+ {
+ }
+@@ -275,20 +274,20 @@
+     return true;
+ }
+ 
+-void AnlandEglBackend::init()
++bool AnlandEglBackend::init()
+ {
+     if (!initializeEgl()) {
+-        setFailed("Could not initialize egl");
+-        return;
++        qCWarning(KWIN_ANLAND) << "Could not initialize egl";
++        return false;
+     }
+     if (!initRenderingContext()) {
+-        setFailed("Could not initialize rendering context");
+-        return;
++        qCWarning(KWIN_ANLAND) << "Could not initialize rendering context";
++        return false;
+     }
+ 
+     if (checkGLError("Init")) {
+-        setFailed("Error during init of AnlandEglBackend");
+-        return;
++        qCWarning(KWIN_ANLAND) << "Error during init of AnlandEglBackend";
++        return false;
+     }
+ 
+     initWayland();
+@@ -300,11 +299,12 @@
+ 
+     connect(m_backend, &AnlandBackend::outputAdded, this, &AnlandEglBackend::addOutput);
+     connect(m_backend, &AnlandBackend::outputRemoved, this, &AnlandEglBackend::removeOutput);
++    return true;
+ }
+ 
+ bool AnlandEglBackend::initRenderingContext()
+ {
+-    return createContext(EGL_NO_CONFIG_KHR) && openglContext()->makeCurrent();
++    return createContext() && openglContext()->makeCurrent();
+ }
+ 
+ void AnlandEglBackend::addOutput(Output *output)
+@@ -324,25 +324,15 @@
+     m_outputs.erase(output);
+ }
+ 
+-std::unique_ptr<SurfaceTexture> AnlandEglBackend::createSurfaceTextureWayland(SurfacePixmap *pixmap)
+-{
+-    return std::make_unique<BasicEGLSurfaceTextureWayland>(this, pixmap);
+-}
+-
+-OutputLayer *AnlandEglBackend::primaryLayer(Output *output)
++QList<OutputLayer *> AnlandEglBackend::compatibleOutputLayers(BackendOutput *output)
+ {
+     auto it = m_outputs.find(output);
+     if (it == m_outputs.end()) {
+-        return nullptr;
++        return {};
+     }
+-    return it->second.get();
++    return {it->second.get()};
+ }
+ 
+-bool AnlandEglBackend::present(Output *output, const std::shared_ptr<OutputFrame> &frame)
+-{
+-    static_cast<AnlandOutput *>(output)->present(frame);
+-    return true;
+-}
+ 
+ } // namespace KWin
+ 
+--- a/src/backends/anland/anland_egl_backend.h
++++ b/src/backends/anland/anland_egl_backend.h
+@@ -15,7 +15,7 @@
+ #pragma once
+ 
+ #include "core/outputlayer.h"
+-#include "platformsupport/scenes/opengl/abstract_egl_backend.h"
++#include "opengl/eglbackend.h"
+ 
+ #include <array>
+ #include <map>
+@@ -44,11 +44,11 @@
+     ~AnlandEglLayer() override;
+ 
+     std::optional<OutputLayerBeginFrameInfo> doBeginFrame() override;
+-    bool doEndFrame(const QRegion &renderedDeviceRegion, const QRegion &damagedDeviceRegion, OutputFrame *frame) override;
++    bool doEndFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame) override;
+     DrmDevice *scanoutDevice() const override;
+-    QHash<uint32_t, QList<uint64_t>> supportedDrmFormats() const override;
++    FormatModifierMap supportedDrmFormats() const override;
+     bool importBuffers(int count);
+-    void releaseBuffers();
++    void releaseBuffers() override;
+ 
+ private:
+     void onOutputTransformChanged();
+@@ -64,10 +64,10 @@
+     std::array<std::shared_ptr<GLTexture>, MAX_BUFS> m_textures;
+     std::array<std::unique_ptr<GLFramebuffer>, MAX_BUFS> m_fbos;
+     std::array<std::optional<RenderTarget>, MAX_BUFS> m_renderTargets;
+-    std::array<QRegion, MAX_BUFS> m_accumDamage;
++    std::array<Region, MAX_BUFS> m_accumDamage;
+ };
+ 
+-class AnlandEglBackend : public AbstractEglBackend
++class AnlandEglBackend : public EglBackend
+ {
+     Q_OBJECT
+ 
+@@ -75,10 +75,8 @@
+     AnlandEglBackend(AnlandBackend *b);
+     ~AnlandEglBackend() override;
+ 
+-    void init() override;
+-    std::unique_ptr<SurfaceTexture> createSurfaceTextureWayland(SurfacePixmap *pixmap) override;
+-    OutputLayer *primaryLayer(Output *output) override;
+-    bool present(Output *output, const std::shared_ptr<OutputFrame> &frame) override;
++    bool init() override;
++    QList<OutputLayer *> compatibleOutputLayers(BackendOutput *output) override;
+     DrmDevice *drmDevice() const override;
+ 
+     AnlandBackend *backend() const

@@ -1,0 +1,229 @@
+From: ArchDroid <noreply@archdroid.local>
+Subject: [PATCH] anland: port backend output contract to KWin 6.7.5
+
+KWin 6.7 separates physical backend outputs from logical outputs. Port
+AnlandOutput from Output to BackendOutput, retaining its daemon-paced render
+loop: every consumer buffer-ready completes the retained OutputFrame and
+schedules the next repaint. The new test/present contract accepts the frame
+and the rendered layers; Anland has one dmabuf layer and no separate test path,
+so testPresentation() succeeds and present() preserves the old handoff logic.
+
+BackendOutput owns state and mode data through OutputModeline/OutputMode. The
+port keeps normal transform, enabled state, and no DPMS capability exactly as
+before; scaleSetting is initialized alongside the existing scale so output
+configuration has the same effective scale. Backend outputs are explicitly
+unref'ed at backend destruction, matching modern VirtualBackend ownership.
+
+--- a/src/backends/anland/anland_output.h
++++ b/src/backends/anland/anland_output.h
+@@ -13,7 +13,7 @@
+ */
+ #pragma once
+ 
+-#include "core/output.h"
++#include "core/backendoutput.h"
+ 
+ #include <QObject>
+ #include <memory>
+@@ -27,7 +27,7 @@
+ class OutputLayer;
+ class RenderLoop;
+ 
+-class AnlandOutput : public Output
++class AnlandOutput : public BackendOutput
+ {
+     Q_OBJECT
+ 
+@@ -36,7 +36,8 @@ public:
+     ~AnlandOutput() override;
+ 
+     RenderLoop *renderLoop() const override;
+-    void present(const std::shared_ptr<OutputFrame> &frame);
++    bool testPresentation(const std::shared_ptr<OutputFrame> &frame) override;
++    bool present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame) override;
+ 
+     /** @p pixelSize and @p refresh (in mHz) come from the display daemon. */
+     void init(const QSize &pixelSize, int refresh, qreal scale);
+--- a/src/backends/anland/anland_output.cpp
++++ b/src/backends/anland/anland_output.cpp
+@@ -17,7 +17,7 @@
+ {
+ 
+ AnlandOutput::AnlandOutput(AnlandBackend *parent, const QString &name)
+-    : Output(parent)
++    : BackendOutput()
+     , m_backend(parent)
+     , m_renderLoop(std::make_unique<RenderLoop>(this))
+ {
+@@ -38,7 +38,12 @@ RenderLoop *AnlandOutput::renderLoop() const
+     return m_renderLoop.get();
+ }
+ 
+-void AnlandOutput::present(const std::shared_ptr<OutputFrame> &frame)
++bool AnlandOutput::testPresentation(const std::shared_ptr<OutputFrame> &frame)
++{
++    return true;
++}
++
++bool AnlandOutput::present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame)
+ {
+     // The scene has already been rendered into the daemon's dmabuf by the layer
+     // (AnlandEglLayer::doEndFrame). Hand it to the consumer now.
+@@ -53,6 +58,7 @@ void AnlandOutput::present(const std::shared_ptr<OutputFrame> &frame)
+         // arrive for it — complete it now so the RenderLoop never stalls.
+         completeFrame();
+     }
++    return true;
+ }
+ 
+ void AnlandOutput::init(const QSize &pixelSize, int refresh, qreal scale)
+@@ -63,14 +69,15 @@
+     }
+     m_renderLoop->setRefreshRate(refresh);
+ 
+-    auto mode = std::make_shared<OutputMode>(pixelSize, refresh, OutputMode::Flag::Preferred);
++    auto mode = std::make_shared<OutputMode>(OutputModeline(pixelSize, refresh, OutputModeline::Flag::Preferred));
+ 
+-    setState(State{
+-        .position = QPoint(0, 0),
+-        .scale = scale,
+-        .modes = {mode},
+-        .currentMode = mode,
+-    });
++    State state;
++    state.position = QPoint(0, 0);
++    state.scale = scale;
++    state.scaleSetting = scale;
++    state.modes = {mode};
++    state.currentMode = mode;
++    setState(state);
+ }
+ 
+ void AnlandOutput::updateEnabled(bool enabled)
+@@ -91,7 +98,7 @@ void AnlandOutput::setRefreshRate(int refresh)
+ 
+     // Keep the OutputMode in lockstep with the RenderLoop, mirroring init(), so
+     // currentMode()->refreshRate() and any mode-based logic see the new rate.
+-    auto mode = std::make_shared<OutputMode>(modeSize(), refresh, OutputMode::Flag::Preferred);
++    auto mode = std::make_shared<OutputMode>(OutputModeline(modeSize(), refresh, OutputModeline::Flag::Preferred));
+     State next = m_state;
+     next.modes = {mode};
+     next.currentMode = mode;
+@@ -129,7 +136,7 @@ void AnlandOutput::resize(const QSize &newSize)
+     // Keep the same refresh rate; update both the OutputMode and the RenderLoop
+     // pacing. Mirroring setRefreshRate() / init().
+     const int refresh = m_renderLoop->refreshRate();
+-    auto mode = std::make_shared<OutputMode>(newSize, refresh, OutputMode::Flag::Preferred);
++    auto mode = std::make_shared<OutputMode>(OutputModeline(newSize, refresh, OutputModeline::Flag::Preferred));
+     State next = m_state;
+     next.modes = {mode};
+     next.currentMode = mode;
+--- a/src/backends/anland/anland_backend.h
++++ b/src/backends/anland/anland_backend.h
+@@ -32,7 +32,7 @@
+ class AnlandOutput;
+ class AnlandInputDevice;
+ class DrmDevice;
+-class OpenGLBackend;
++class EglBackend;
+ class EglDisplay;
+ class InputBackend;
+ 
+@@ -46,10 +46,10 @@ public:
+ 
+     bool initialize() override;
+ 
+-    std::unique_ptr<OpenGLBackend> createOpenGLBackend() override;
++    std::unique_ptr<EglBackend> createOpenGLBackend() override;
+     std::unique_ptr<InputBackend> createInputBackend() override;
+     QList<CompositingType> supportedCompositors() const override;
+-    Outputs outputs() const override;
++    QList<BackendOutput *> outputs() const override;
+ 
+     EglDisplay *sceneEglDisplayObject() const override;
+     void setEglDisplay(std::unique_ptr<EglDisplay> &&display);
+--- a/src/backends/anland/anland_backend.cpp
++++ b/src/backends/anland/anland_backend.cpp
+@@ -103,7 +103,9 @@ AnlandBackend::~AnlandBackend()
+     if (m_reconnectTimer) {
+         m_reconnectTimer->stop();
+     }
+-    // m_outputs are QObject children of this backend; ~QObject deletes them.
++    for (AnlandOutput *output : m_outputs) {
++        output->unref();
++    }
+     m_outputs.clear();
+     m_inputDevice.reset();
+     if (m_display) {
+@@ -188,7 +190,7 @@ bool AnlandBackend::initialize()
+     return true;
+ }
+ 
+-std::unique_ptr<OpenGLBackend> AnlandBackend::createOpenGLBackend()
++std::unique_ptr<EglBackend> AnlandBackend::createOpenGLBackend()
+ {
+     return std::make_unique<AnlandEglBackend>(this);
+ }
+@@ -203,9 +205,14 @@ QList<CompositingType> AnlandBackend::supportedCompositors() const
+     return QList<CompositingType>{OpenGLCompositing};
+ }
+ 
+-Outputs AnlandBackend::outputs() const
++QList<BackendOutput *> AnlandBackend::outputs() const
+ {
+-    return m_outputs;
++    QList<BackendOutput *> result;
++    result.reserve(m_outputs.size());
++    for (AnlandOutput *output : m_outputs) {
++        result.append(output);
++    }
++    return result;
+ }
+ 
+ EglDisplay *AnlandBackend::sceneEglDisplayObject() const
+--- a/src/backends/anland/anland_egl_backend.h
++++ b/src/backends/anland/anland_egl_backend.h
+@@ -89,11 +89,11 @@ private:
+     bool initializeEgl();
+     bool initRenderingContext();
+ 
+-    void addOutput(Output *output);
+-    void removeOutput(Output *output);
++    void addOutput(BackendOutput *output);
++    void removeOutput(BackendOutput *output);
+ 
+     AnlandBackend *m_backend;
+-    std::map<Output *, std::unique_ptr<AnlandEglLayer>> m_outputs;
++    std::map<BackendOutput *, std::unique_ptr<AnlandEglLayer>> m_outputs;
+ };
+ 
+ } // namespace KWin
+--- a/src/backends/anland/anland_egl_backend.cpp
++++ b/src/backends/anland/anland_egl_backend.cpp
+@@ -293,7 +293,7 @@ bool AnlandEglBackend::init()
+     initWayland();
+ 
+     const auto outputs = m_backend->outputs();
+-    for (Output *output : outputs) {
++    for (BackendOutput *output : outputs) {
+         addOutput(output);
+     }
+ 
+@@ -307,7 +307,7 @@ bool AnlandEglBackend::initRenderingContext()
+     return createContext() && openglContext()->makeCurrent();
+ }
+ 
+-void AnlandEglBackend::addOutput(Output *output)
++void AnlandEglBackend::addOutput(BackendOutput *output)
+ {
+     openglContext()->makeCurrent();
+     auto *anlandOutput = static_cast<AnlandOutput *>(output);
+@@ -317,7 +317,7 @@ void AnlandEglBackend::addOutput(Output *output)
+     m_outputs[output] = std::move(layer);
+ }
+ 
+-void AnlandEglBackend::removeOutput(Output *output)
++void AnlandEglBackend::removeOutput(BackendOutput *output)
+ {
+     openglContext()->makeCurrent();
+     static_cast<AnlandOutput *>(output)->setEglLayer(nullptr);

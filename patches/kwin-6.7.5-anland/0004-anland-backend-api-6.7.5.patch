@@ -1,0 +1,39 @@
+From: ArchDroid <noreply@archdroid.local>
+Subject: [PATCH] anland: adapt repaint, pipe and clipboard APIs for KWin 6.7.5
+
+KWin 6.7 renamed OutputLayer repaint APIs, split Pipe endpoints, and transfers
+clipboard descriptors with FileDescriptor ownership. Preserve the existing Anland
+behavior while using the current ownership interfaces.
+
+--- a/src/backends/anland/anland_backend.cpp
++++ b/src/backends/anland/anland_backend.cpp
+@@ -501,6 +501,6 @@ void AnlandBackend::onReconnectTimer()
+     push_resources_request(m_display, SERVICE_TYPE_CAMERA, nullptr);
+     m_outputs[0]->resumeRendering();
+     if (layer) {
+-        layer->addRepaint(infiniteRegion());
++        layer->addDeviceRepaint(Region::infinite());
+     }
+ }
+@@ -568,7 +568,7 @@ static std::optional<FileDescriptor> requestClipboardData(AbstractDataSource *s
+     if (!pipe)
+         return std::nullopt;
+ 
+-    source->requestData(mimeType, pipe->fds[1].take());
++    source->requestData(mimeType, std::move(pipe->writeEndpoint));
+     waylandServer()->display()->flush();
+-    return std::move(pipe->fds[0]);
++    return std::move(pipe->readEndpoint);
+ }
+@@ -661,10 +661,9 @@ void AnlandBackend::sendClipboardToKWin(const QByteArray &text)
+     class AnlandClipboardSource : public AbstractDataSource {
+     public:
+         explicit AnlandClipboardSource(QMimeData *data, QObject *parent = nullptr)
+             : AbstractDataSource(parent), m_data(data) {}
+-        void requestData(const QString &mimeType, qint32 rawFd) override
++        void requestData(const QString &mimeType, FileDescriptor fd) override
+         {
+             const QByteArray buf = m_data->data(mimeType);
+-            FileDescriptor fd(rawFd);
+             // Write asynchronously -- the read side is blocked until EOF.
+             QtConcurrent::run([buf, fd = std::move(fd)]() mutable {

@@ -10,7 +10,59 @@ TARBALL="${TMPDIR:-/tmp}/kwin-${KWIN_VERSION}.tar.xz"
 URL="https://download.kde.org/stable/plasma/${KWIN_VERSION}/kwin-${KWIN_VERSION}.tar.xz"
 NO_DRM_PATCH="$ROOT/patches/kwin-6.7.5-anland/0001-anland-no-drm-6.7.5.patch"
 INPUTMETHOD_PATCH="$ROOT/patches/kwin-6.7.5-anland/0002-anland-inputmethod-6.7.5.patch"
+EGLBACKEND_PATCH="$ROOT/patches/kwin-6.7.5-anland/0003-anland-eglbackend-api-6.7.5.patch"
+BACKEND_API_PATCH="$ROOT/patches/kwin-6.7.5-anland/0004-anland-backend-api-6.7.5.patch"
+OUTPUT_API_PATCH="$ROOT/patches/kwin-6.7.5-anland/0005-anland-output-api-6.7.5.patch"
 PREFIX=/root/.local/archdroid-kwin
+
+apply_port_patch() {
+  local patch_file=$1
+  local patch_name
+  patch_name=$(basename "$patch_file")
+  echo "Applying $patch_name"
+  patch --batch --verbose -d "$WORK" -p1 < "$patch_file"
+}
+
+apply_strict_port_patch() {
+  local patch_file=$1
+  # GNU patch accepted a malformed range in the original 0004 and silently
+  # ignored its trailing hunks. git apply checks every hunk before mutation and
+  # has no fuzzy matching, so API-port patches are all-or-nothing operations.
+  echo "Checking $(basename "$patch_file")"
+  git -C "$WORK" apply --no-index --check --verbose "$patch_file"
+  echo "Applying $(basename "$patch_file")"
+  git -C "$WORK" apply --no-index --verbose "$patch_file"
+}
+
+require_final_source() {
+  local pattern=$1
+  local source_file=$2
+  if ! rg -F --quiet "$pattern" "$WORK/$source_file"; then
+    echo "PATCH_INTEGRITY_FAILURE: expected '$pattern' in $source_file" >&2
+    exit 1
+  fi
+}
+
+verify_backend_api_port() {
+  local backend=src/backends/anland/anland_backend.cpp
+  require_final_source 'layer->addDeviceRepaint(Region::infinite());' "$backend"
+  require_final_source 'source->requestData(mimeType, std::move(pipe->writeEndpoint));' "$backend"
+  require_final_source 'return std::move(pipe->readEndpoint);' "$backend"
+  require_final_source 'void requestData(const QString &mimeType, FileDescriptor fd) override' "$backend"
+  if rg -F --quiet 'pipe->fds[' "$WORK/$backend" || rg -F --quiet 'qint32 rawFd' "$WORK/$backend"; then
+    echo 'PATCH_INTEGRITY_FAILURE: obsolete Pipe/clipboard API remains in Anland backend' >&2
+    exit 1
+  fi
+}
+
+verify_output_api_port() {
+  require_final_source 'class AnlandOutput : public BackendOutput' src/backends/anland/anland_output.h
+  require_final_source 'bool testPresentation(const std::shared_ptr<OutputFrame> &frame) override;' src/backends/anland/anland_output.h
+  require_final_source 'bool present(const QList<OutputLayer *> &layersToUpdate, const std::shared_ptr<OutputFrame> &frame) override;' src/backends/anland/anland_output.h
+  require_final_source 'std::unique_ptr<EglBackend> createOpenGLBackend() override;' src/backends/anland/anland_backend.h
+  require_final_source 'QList<BackendOutput *> outputs() const override;' src/backends/anland/anland_backend.h
+  require_final_source 'std::map<BackendOutput *, std::unique_ptr<AnlandEglLayer>> m_outputs;' src/backends/anland/anland_egl_backend.h
+}
 
 test -d "$PATCH_SOURCE/.git" || { echo "set ANLAND_KWIN_SOURCE to a checkout at $ANLAND_KWIN_COMMIT" >&2; exit 2; }
 test "$(git -C "$PATCH_SOURCE" rev-parse HEAD)" = "$ANLAND_KWIN_COMMIT" || { echo 'wrong Anland KWin revision' >&2; exit 2; }
@@ -20,8 +72,13 @@ patch --batch -d "$WORK" -p1 < "$PATCH_SOURCE/debian/patches/Add-support-for-Anl
 if test -f "$WORK/src/inputmethod.cpp.rej"; then
   echo 'EXPECTED_GATE: optional input-method hunk needs a 6.7.5 port; backend sources were imported.'
 fi
-patch --batch -d "$WORK" -p1 < "$NO_DRM_PATCH"
-patch --batch -d "$WORK" -p1 < "$INPUTMETHOD_PATCH"
+apply_port_patch "$NO_DRM_PATCH"
+apply_port_patch "$INPUTMETHOD_PATCH"
+apply_port_patch "$EGLBACKEND_PATCH"
+apply_strict_port_patch "$BACKEND_API_PATCH"
+verify_backend_api_port
+apply_strict_port_patch "$OUTPUT_API_PATCH"
+verify_output_api_port
 echo "Prepared $WORK with the private no-DRM port."
 if [[ ${ARCHDROID_KWIN_PREPARE_ONLY:-0} == 1 ]]; then
   exit 0
@@ -32,6 +89,9 @@ ARCHIVE=/tmp/archdroid-kwin-6.7.5-anland.tar.gz
 tar -C "$(dirname "$WORK")" -czf "$ARCHIVE" "$(basename "$WORK")"
 adb push "$ARCHIVE" /data/local/tmp/archdroid-kwin-6.7.5-anland.tar.gz >/dev/null
 termux_sh "set -eu; rm -rf files/home/arch-rootfs/root/.local/archdroid-kwin/src files/home/arch-rootfs/root/.local/archdroid-kwin/build; mkdir -p files/home/arch-rootfs/root/.local/archdroid-kwin; tar -C files/home/arch-rootfs/root/.local/archdroid-kwin -xzf /data/local/tmp/archdroid-kwin-6.7.5-anland.tar.gz; mv files/home/arch-rootfs/root/.local/archdroid-kwin/$(basename "$WORK") files/home/arch-rootfs/root/.local/archdroid-kwin/src"
-arch_exec "cmake -S $PREFIX/src -B $PREFIX/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX -DQt6WaylandGlobalPrivate_DIR=/usr/lib/cmake/Qt6WaylandGlobalPrivate -DQt6Svg_DIR=/usr/lib/cmake/Qt6Svg >$PREFIX/configure.log 2>&1"
+# The experimental compositor does not need Plasma's configuration KCMs.  Their
+# QML metadata depends on KDecoration metadata that the frozen guest package
+# does not export to Qt 6.11's registrar; keep the private runtime minimal.
+arch_exec "cmake -S $PREFIX/src -B $PREFIX/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX -DQt6WaylandGlobalPrivate_DIR=/usr/lib/cmake/Qt6WaylandGlobalPrivate -DQt6Svg_DIR=/usr/lib/cmake/Qt6Svg -DKWIN_BUILD_KCMS=OFF >$PREFIX/configure.log 2>&1"
 arch_exec "ninja -C $PREFIX/build install >$PREFIX/build.log 2>&1"
 echo "Installed private KWin under $PREFIX"
