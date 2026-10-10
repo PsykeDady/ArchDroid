@@ -15,6 +15,8 @@ BACKEND_API_PATCH="$ROOT/patches/kwin-6.7.5-anland/0004-anland-backend-api-6.7.5
 OUTPUT_API_PATCH="$ROOT/patches/kwin-6.7.5-anland/0005-anland-output-api-6.7.5.patch"
 EGL_6_PATCH="$ROOT/patches/kwin-6.7.5-anland/0006-anland-egl-backend-api-6.7.5.patch"
 MINIMAL_QML_EFFECTS_PATCH="$ROOT/patches/kwin-6.7.5-anland/0007-anland-minimal-qml-effects-6.7.5.patch"
+GPU_MANAGER_PATCH="$ROOT/patches/kwin-6.7.5-anland/0008-gpumanager-no-udev-monitor-6.7.5.patch"
+GPU_MANAGER_NOTIFIER_PATCH="$ROOT/patches/kwin-6.7.5-anland/0009-gpumanager-optional-notifier-6.7.5.patch"
 PREFIX=/root/.local/archdroid-kwin
 
 apply_port_patch() {
@@ -99,6 +101,9 @@ verify_output_api_port
 apply_strict_port_patch "$EGL_6_PATCH"
 verify_egl_backend_port
 apply_strict_port_patch "$MINIMAL_QML_EFFECTS_PATCH"
+apply_strict_port_patch "$GPU_MANAGER_PATCH"
+apply_strict_port_patch "$GPU_MANAGER_NOTIFIER_PATCH"
+require_final_source 'if (m_udevMonitor) {' src/core/gpumanager.cpp
 echo "Prepared $WORK with the private no-DRM port."
 if [[ ${ARCHDROID_KWIN_PREPARE_ONLY:-0} == 1 ]]; then
   exit 0

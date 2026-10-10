@@ -1,0 +1,24 @@
+diff --git a/src/core/gpumanager.cpp b/src/core/gpumanager.cpp
+--- a/src/core/gpumanager.cpp
++++ b/src/core/gpumanager.cpp
+@@ -76,12 +76,17 @@
+     , m_udmabufDevId(getDevId(m_udmabuf))
+     , m_udev(std::make_unique<Udev>())
+     , m_udevMonitor(m_udev->createMonitor())
+-    , m_udevNotifier(std::make_unique<QSocketNotifier>(m_udevMonitor->fd(), QSocketNotifier::Read))
+     , m_explicitRenderNodes(qEnvironmentVariableIsSet("KWIN_RENDER_NODES") ? splitPathList(qEnvironmentVariable("KWIN_RENDER_NODES")) : std::optional<QStringList>())
+ {
+-    m_udevMonitor->filterSubsystemDevType("drm");
+-    connect(m_udevNotifier.get(), &QSocketNotifier::activated, this, &GpuManager::handleUdevEvent);
+-    m_udevMonitor->enable();
++    // PRoot can enumerate /sys but cannot create libudev's netlink monitor.
++    // Enumeration remains useful, while hotplug is optional for a no-DRM
++    // nested backend; do not dereference a monitor that libudev rejected.
++    if (m_udevMonitor) {
++        m_udevMonitor->filterSubsystemDevType("drm");
++        m_udevNotifier = std::make_unique<QSocketNotifier>(m_udevMonitor->fd(), QSocketNotifier::Read);
++        connect(m_udevNotifier.get(), &QSocketNotifier::activated, this, &GpuManager::handleUdevEvent);
++        m_udevMonitor->enable();
++    }
+     scanForRenderDevices();
+ }
