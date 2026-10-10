@@ -14,6 +14,7 @@ EGLBACKEND_PATCH="$ROOT/patches/kwin-6.7.5-anland/0003-anland-eglbackend-api-6.7
 BACKEND_API_PATCH="$ROOT/patches/kwin-6.7.5-anland/0004-anland-backend-api-6.7.5.patch"
 OUTPUT_API_PATCH="$ROOT/patches/kwin-6.7.5-anland/0005-anland-output-api-6.7.5.patch"
 EGL_6_PATCH="$ROOT/patches/kwin-6.7.5-anland/0006-anland-egl-backend-api-6.7.5.patch"
+MINIMAL_QML_EFFECTS_PATCH="$ROOT/patches/kwin-6.7.5-anland/0007-anland-minimal-qml-effects-6.7.5.patch"
 PREFIX=/root/.local/archdroid-kwin
 
 apply_port_patch() {
@@ -97,6 +98,7 @@ apply_strict_port_patch "$OUTPUT_API_PATCH"
 verify_output_api_port
 apply_strict_port_patch "$EGL_6_PATCH"
 verify_egl_backend_port
+apply_strict_port_patch "$MINIMAL_QML_EFFECTS_PATCH"
 echo "Prepared $WORK with the private no-DRM port."
 if [[ ${ARCHDROID_KWIN_PREPARE_ONLY:-0} == 1 ]]; then
   exit 0
@@ -110,6 +112,7 @@ termux_sh "set -eu; rm -rf files/home/arch-rootfs/root/.local/archdroid-kwin/src
 # The experimental compositor does not need Plasma's configuration KCMs.  Their
 # QML metadata depends on KDecoration metadata that the frozen guest package
 # does not export to Qt 6.11's registrar; keep the private runtime minimal.
-arch_exec "cmake -S $PREFIX/src -B $PREFIX/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX -DQt6WaylandGlobalPrivate_DIR=/usr/lib/cmake/Qt6WaylandGlobalPrivate -DQt6Svg_DIR=/usr/lib/cmake/Qt6Svg -DKWIN_BUILD_KCMS=OFF >$PREFIX/configure.log 2>&1"
-arch_exec "ninja -C $PREFIX/build install >$PREFIX/build.log 2>&1"
-echo "Installed private KWin under $PREFIX"
+arch_exec "cmake -S $PREFIX/src -B $PREFIX/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX -DQt6WaylandGlobalPrivate_DIR=/usr/lib/cmake/Qt6WaylandGlobalPrivate -DQt6Svg_DIR=/usr/lib/cmake/Qt6Svg -DKWIN_BUILD_KCMS=OFF -DKWIN_BUILD_QML_EFFECTS=OFF >$PREFIX/configure.log 2>&1"
+arch_exec "ninja -C $PREFIX/build kwin_wayland >$PREFIX/build.log 2>&1"
+"$ROOT/scripts/install-kwin-android-runtime.sh"
+echo "Built and installed private KWin under $PREFIX"

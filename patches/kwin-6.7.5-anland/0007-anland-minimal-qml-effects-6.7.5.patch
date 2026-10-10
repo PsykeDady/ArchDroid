@@ -1,0 +1,61 @@
+From: ArchDroid <noreply@archdroid.local>
+Subject: [PATCH] build: make QML builtin effects optional
+
+The private Android compositor needs neither overview nor window-management
+effects. Qt 6.11 qmltyperegistrar fails while generating their static resource
+modules, after libkwin itself has compiled. Keep the upstream default, but
+permit a private minimal build that excludes only those effects.
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -52,6 +52,7 @@ option(KWIN_BUILD_SCREENLOCKER "Enable building of KWin lockscreen functionality" ON)
+ option(KWIN_BUILD_TABBOX "Enable building of KWin Tabbox functionality" ON)
+ option(KWIN_BUILD_X11 "Enable building X11 common code and Xwayland support" ON)
+ option(KWIN_BUILD_GLOBALSHORTCUTS "Enable building of KWin with global shortcuts support" ON)
++option(KWIN_BUILD_QML_EFFECTS "Enable building QML-only builtin effects" ON)
+ option(KWIN_BUILD_RUNNERS "Enable building of KWin with krunner support" ON)
+ 
+ find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS
+--- a/src/plugins/CMakeLists.txt
++++ b/src/plugins/CMakeLists.txt
+@@ -81,8 +81,10 @@ add_subdirectory(mouseclick)
+ add_subdirectory(mousekeys)
+ add_subdirectory(mousemark)
+ add_subdirectory(nightlight)
++if (KWIN_BUILD_QML_EFFECTS)
+ add_subdirectory(outputlocator)
+ add_subdirectory(overview)
++endif()
+ add_subdirectory(qpa)
+ add_subdirectory(scale)
+ add_subdirectory(screenedge)
+@@ -92,7 +94,9 @@ add_subdirectory(sessionquit)
+ add_subdirectory(shakecursor)
+ add_subdirectory(sheet)
+ add_subdirectory(showcompositing)
++if (KWIN_BUILD_QML_EFFECTS)
+ add_subdirectory(showfps)
++endif()
+ add_subdirectory(showpaint)
+ add_subdirectory(slide)
+ add_subdirectory(slideback)
+@@ -105,7 +109,9 @@ add_subdirectory(stickykeys)
+ add_subdirectory(synchronizeskipswitcher)
+ add_subdirectory(systembell)
+ add_subdirectory(thumbnailaside)
++if (KWIN_BUILD_QML_EFFECTS)
+ add_subdirectory(tileseditor)
++endif()
+ add_subdirectory(touchpadshortcuts)
+ add_subdirectory(touchpoints)
+ add_subdirectory(trackmouse)
+@@ -113,7 +119,9 @@ add_subdirectory(translucency)
+ add_subdirectory(videowall)
+ add_subdirectory(windowaperture)
+ add_subdirectory(windowsystem)
++if (KWIN_BUILD_QML_EFFECTS)
+ add_subdirectory(windowview)
++endif()
+ add_subdirectory(wobblywindows)
+ add_subdirectory(zoom)
+ 
