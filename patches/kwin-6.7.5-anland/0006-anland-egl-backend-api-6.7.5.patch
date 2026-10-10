@@ -1,0 +1,189 @@
+From: ArchDroid <noreply@archdroid.local>
+Subject: [PATCH] anland: complete EGL backend port with no-DRM RenderDevice
+
+KWin 6.7 makes EglBackend context and format ownership depend on RenderDevice.
+Anland renders into dma-bufs supplied by Android, so it needs a real EGL
+RenderDevice but deliberately has no guest DrmDevice in no-DRM mode. Permit
+that established ownership model while skipping only Vulkan's DRM-id based
+device selection. No DRM device, fd, GBM allocator, or scanout capability is
+fabricated.
+
+--- a/src/backends/anland/anland_backend.cpp
++++ b/src/backends/anland/anland_backend.cpp
+@@ -17,6 +17,7 @@
+ #include "inputmethod.h"
+ #include "main.h"
+ #include "opengl/egldisplay.h"
++#include "core/renderdevice.h"
+ #include "utils/filedescriptor.h"
+ #include "utils/pipe.h"
+ #include "wayland/abstract_data_source.h"
+@@ -112,8 +113,7 @@ AnlandBackend::~AnlandBackend()
+         ::disconnect(m_display); // C producer API, not QObject::disconnect
+         m_display = nullptr;
+     }
+-    // m_eglDisplay (EglDisplay) tears down the EGLDisplay in its destructor; the
+-    // 5.27-era manual eglTerminate(sceneEglDisplay()) is no longer needed.
++    // m_renderDevice owns the EglDisplay and tears it down after the EGL backend.
+ }
+ 
+ bool AnlandBackend::initialize()
+@@ -217,12 +217,25 @@ QList<BackendOutput *> AnlandBackend::outputs() const
+ 
+ EglDisplay *AnlandBackend::sceneEglDisplayObject() const
+ {
+-    return m_eglDisplay.get();
++    return m_renderDevice ? m_renderDevice->eglDisplay() : nullptr;
+ }
+ 
+-void AnlandBackend::setEglDisplay(std::unique_ptr<EglDisplay> &&display)
++void AnlandBackend::setRenderDevice(std::unique_ptr<EglDisplay> &&display)
+ {
+-    m_eglDisplay = std::move(display);
++    // RenderDevice is the modern owner of EGL context lifetime. In explicit
++    // no-DRM mode its DrmDevice is deliberately null: the Android consumer
++    // owns allocation while Anland imports the supplied dma-bufs.
++    m_renderDevice = std::make_unique<RenderDevice>(std::move(m_drmDevice), std::move(display));
++}
++
++RenderDevice *AnlandBackend::renderDevice() const
++{
++    return m_renderDevice.get();
++}
++
++DrmDevice *AnlandBackend::drmDevice() const
++{
++    return m_renderDevice ? m_renderDevice->drmDevice() : m_drmDevice.get();
+ }
+ 
+ bool AnlandBackend::notifyFramePresented()
+--- a/src/backends/anland/anland_backend.h
++++ b/src/backends/anland/anland_backend.h
+@@ -34,6 +34,7 @@ class AnlandInputDevice;
+ class DrmDevice;
+ class EglBackend;
+ class EglDisplay;
++class RenderDevice;
+ class InputBackend;
+ 
+ class KWIN_EXPORT AnlandBackend : public OutputBackend
+@@ -52,16 +53,14 @@ public:
+     QList<BackendOutput *> outputs() const override;
+ 
+     EglDisplay *sceneEglDisplayObject() const override;
+-    void setEglDisplay(std::unique_ptr<EglDisplay> &&display);
++    void setRenderDevice(std::unique_ptr<EglDisplay> &&display);
++    RenderDevice *renderDevice() const;
+ 
+     display_ctx *display() const
+     {
+         return m_display;
+     }
+-    DrmDevice *drmDevice() const
+-    {
+-        return m_drmDevice.get();
+-    }
++    DrmDevice *drmDevice() const;
+     bool noDrmDeviceMode() const
+     {
+         return m_noDrmDeviceMode;
+@@ -109,7 +108,7 @@ private:
+     display_ctx *m_display = nullptr;
+ 
+     std::unique_ptr<DrmDevice> m_drmDevice;
+-    std::unique_ptr<EglDisplay> m_eglDisplay;
++    std::unique_ptr<RenderDevice> m_renderDevice;
+     QVector<AnlandOutput *> m_outputs;
+     std::unique_ptr<AnlandInputDevice> m_inputDevice;
+ 
+--- a/src/backends/anland/anland_egl_backend.cpp
++++ b/src/backends/anland/anland_egl_backend.cpp
+@@ -54,7 +54,7 @@ AnlandEglLayer::AnlandEglLayer(AnlandOutput *output, AnlandEglBackend *backend)
+     // through the output's transformChanged signal instead of polling the transform
+     // in the per-frame render path. Qt drops the connection automatically when this
+     // layer (a QObject via OutputLayer) or the output is destroyed.
+-    connect(m_output, &Output::transformChanged, this, &AnlandEglLayer::onOutputTransformChanged);
++    connect(m_output, &BackendOutput::transformChanged, this, &AnlandEglLayer::onOutputTransformChanged);
+ }
+ 
+ AnlandEglLayer::~AnlandEglLayer()
+@@ -183,7 +183,7 @@ void AnlandEglLayer::onOutputTransformChanged()
+         m_accumDamage[i] = Region::infinite();
+     }
+     m_damageFlags = m_damageMask;
+-    addRepaint(Region::infinite());
++    addDeviceRepaint(Region::infinite());
+ }
+ 
+ std::optional<OutputLayerBeginFrameInfo> AnlandEglLayer::doBeginFrame()
+@@ -211,7 +211,7 @@ bool AnlandEglLayer::doEndFrame(const Region &renderedDeviceRegion, const Region
+ 
+     m_damageFlags &= ~(uint8_t)(1 << m_currentIndex);
+     if (m_damageFlags != 0)
+-        addRepaint(Region::infinite());
++        addDeviceRepaint(Region::infinite());
+ 
+     // Instead of CPU-blocking on glFinish, create a fence for the just-submitted
+     // GPU work and hand it to the consumer (via the transport). The consumer passes
+@@ -227,9 +227,11 @@ DrmDevice *AnlandEglLayer::scanoutDevice() const
+     return m_backend->drmDevice();
+ }
+ 
+-QHash<uint32_t, QList<uint64_t>> AnlandEglLayer::supportedDrmFormats() const
++FormatModifierMap AnlandEglLayer::supportedDrmFormats() const
+ {
+-    return {};
++    // Allocation is Android-side. Advertise exactly the formats EGL can import;
++    // this does not fabricate a scanout/GBM capability or require a DRM node.
++    return m_backend->supportedFormats();
+ }
+ 
+ AnlandEglBackend::AnlandEglBackend(AnlandBackend *b)
+@@ -263,14 +265,17 @@ bool AnlandEglBackend::initializeEgl()
+             qCWarning(KWIN_ANLAND) << "Extension EGL_MESA_platform_surfaceless not available";
+             return false;
+         }
+-        m_backend->setEglDisplay(EglDisplay::create(eglGetPlatformDisplayEXT(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr)));
++        auto display = EglDisplay::create(eglGetPlatformDisplayEXT(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr), m_backend->drmDevice());
++        if (!display) {
++            return false;
++        }
++        m_backend->setRenderDevice(std::move(display));
+     }
+ 
+-    auto display = m_backend->sceneEglDisplayObject();
+-    if (!display) {
++    if (!m_backend->renderDevice()) {
+         return false;
+     }
+-    setEglDisplay(display);
++    setRenderDevice(m_backend->renderDevice());
+     return true;
+ }
+ 
+--- a/src/core/renderdevice.cpp
++++ b/src/core/renderdevice.cpp
+@@ -83,7 +83,13 @@ RenderDevice::RenderDevice(std::unique_ptr<DrmDevice> &&device, std::unique_ptr<
+     , m_display(std::move(display))
+     , m_vulkanInstance(createVulkanInstance(m_vulkanContext))
+ {
+-    createVulkanDevice();
++    // A surfaceless EGL backend can import buffers supplied by an external
++    // presenter without owning a DRM node. Vulkan device selection, however,
++    // identifies hardware by the DRM device id, so it has no meaningful
++    // operation in that mode.
++    if (m_device) {
++        createVulkanDevice();
++    }
+     m_allImportableFormats = getImportFormats(m_display.get(), m_vulkanDevice.get());
+ }
+ 
+@@ -269,7 +275,7 @@ void RenderDevice::handleVulkanDeviceLoss()
+ 
+ void RenderDevice::createVulkanDevice()
+ {
+-    if (!*m_vulkanInstance) {
++    if (!m_device || !*m_vulkanInstance) {
+         return;
+     }
+     m_vulkanDevice = openVulkanDevice(m_vulkanInstance, m_device.get());

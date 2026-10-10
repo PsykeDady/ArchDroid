@@ -103,4 +103,29 @@ private Ninja tree. The following isolated EGL-layer compile exposed the next
 distinct gate: remaining Output signal/repaint names, `FormatModifierMap`, and
 the new `RenderDevice`-based EGL ownership. It is pending a separate `0006`.
 
+## Milestone 9.2 EGL ownership port
+
+`0006-anland-egl-backend-api-6.7.5.patch` completes that distinct EGL port:
+it uses `BackendOutput::transformChanged`, `addDeviceRepaint()`, and EGL's
+`FormatModifierMap`. KWin 6.7 requires an `EglBackend` to be associated with a
+`RenderDevice`; Anland transfers the surfaceless `EglDisplay` to one.
+
+In explicit `ANLAND_NO_DRM_DEVICE` mode the RenderDevice's DRM member is
+intentionally null. The localized core guard skips only Vulkan's DRM-id-based
+selection, while retaining real EGL context, import-format and lifetime
+ownership. It creates no fake node, fd, allocator, GBM device or scanout
+capability. All patches 0001–0006 now undergo `git apply --check` before an
+atomic application and source assertions.
+
+The source-integrity command passed on 2026-10-10:
+
+```sh
+ANLAND_KWIN_SOURCE=/tmp/archdroid-kwin-anland-source \
+  ARCHDROID_KWIN_PREPARE_ONLY=1 ./scripts/build-kwin-android.sh
+```
+
+ADB enumerated no device in this session. Therefore the isolated device object
+build and incremental `kwin_wayland` build could not be run; certification
+remains **A**.
+
 Sources: [Anland source and developer material](https://github.com/lfdevs/anland-termux), [KWin 6.7.5 release](https://download.kde.org/stable/plasma/6.7.5/), [Termux GPU packaging](https://github.com/termux/termux-packages/blob/master/packages/mesa/build.sh).

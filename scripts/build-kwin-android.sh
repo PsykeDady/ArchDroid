@@ -13,6 +13,7 @@ INPUTMETHOD_PATCH="$ROOT/patches/kwin-6.7.5-anland/0002-anland-inputmethod-6.7.5
 EGLBACKEND_PATCH="$ROOT/patches/kwin-6.7.5-anland/0003-anland-eglbackend-api-6.7.5.patch"
 BACKEND_API_PATCH="$ROOT/patches/kwin-6.7.5-anland/0004-anland-backend-api-6.7.5.patch"
 OUTPUT_API_PATCH="$ROOT/patches/kwin-6.7.5-anland/0005-anland-output-api-6.7.5.patch"
+EGL_6_PATCH="$ROOT/patches/kwin-6.7.5-anland/0006-anland-egl-backend-api-6.7.5.patch"
 PREFIX=/root/.local/archdroid-kwin
 
 apply_port_patch() {
@@ -64,6 +65,21 @@ verify_output_api_port() {
   require_final_source 'std::map<BackendOutput *, std::unique_ptr<AnlandEglLayer>> m_outputs;' src/backends/anland/anland_egl_backend.h
 }
 
+verify_egl_backend_port() {
+  local backend=src/backends/anland/anland_egl_backend.cpp
+  local owner=src/backends/anland/anland_backend.cpp
+  require_final_source 'BackendOutput::transformChanged' "$backend"
+  require_final_source 'addDeviceRepaint(Region::infinite())' "$backend"
+  require_final_source 'FormatModifierMap AnlandEglLayer::supportedDrmFormats() const' "$backend"
+  require_final_source 'setRenderDevice(m_backend->renderDevice());' "$backend"
+  require_final_source 'm_renderDevice = std::make_unique<RenderDevice>' "$owner"
+  require_final_source 'if (!m_device || !*m_vulkanInstance)' src/core/renderdevice.cpp
+  if rg -F --quiet 'addRepaint(' "$WORK/$backend" || rg -F --quiet '&Output::transformChanged' "$WORK/$backend"; then
+    echo 'PATCH_INTEGRITY_FAILURE: obsolete output-layer API remains in Anland EGL backend' >&2
+    exit 1
+  fi
+}
+
 test -d "$PATCH_SOURCE/.git" || { echo "set ANLAND_KWIN_SOURCE to a checkout at $ANLAND_KWIN_COMMIT" >&2; exit 2; }
 test "$(git -C "$PATCH_SOURCE" rev-parse HEAD)" = "$ANLAND_KWIN_COMMIT" || { echo 'wrong Anland KWin revision' >&2; exit 2; }
 test -f "$TARBALL" || curl -fL -o "$TARBALL" "$URL"
@@ -72,13 +88,15 @@ patch --batch -d "$WORK" -p1 < "$PATCH_SOURCE/debian/patches/Add-support-for-Anl
 if test -f "$WORK/src/inputmethod.cpp.rej"; then
   echo 'EXPECTED_GATE: optional input-method hunk needs a 6.7.5 port; backend sources were imported.'
 fi
-apply_port_patch "$NO_DRM_PATCH"
-apply_port_patch "$INPUTMETHOD_PATCH"
-apply_port_patch "$EGLBACKEND_PATCH"
+apply_strict_port_patch "$NO_DRM_PATCH"
+apply_strict_port_patch "$INPUTMETHOD_PATCH"
+apply_strict_port_patch "$EGLBACKEND_PATCH"
 apply_strict_port_patch "$BACKEND_API_PATCH"
 verify_backend_api_port
 apply_strict_port_patch "$OUTPUT_API_PATCH"
 verify_output_api_port
+apply_strict_port_patch "$EGL_6_PATCH"
+verify_egl_backend_port
 echo "Prepared $WORK with the private no-DRM port."
 if [[ ${ARCHDROID_KWIN_PREPARE_ONLY:-0} == 1 ]]; then
   exit 0
