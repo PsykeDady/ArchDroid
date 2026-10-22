@@ -24,8 +24,9 @@ Il failure `qmltyperegistrar` è vanilla KWin/KDecoration + Qt 6.11.2, non Anlan
 
 ## Checkpoint e patchset
 
-- Checkpoint corrente: commit locale `build: reach Anland screen-info handshake with Android consumer`.
-  Il livello D è salvato. Non fare push.
+- Checkpoint corrente: commit locale `docs: identify Anland EGL dma-buf import gate`
+  dopo `62c27c8 build: reach Anland screen-info handshake with Android consumer`.
+  Il livello D è salvato; il gate E è architetturale. Non fare push.
 - `0001`: no-DRM; non richiedere `/dev/dri`.
 - `0002`: InputMethod.
 - `0003`: primo port EGL 6.7.
@@ -102,6 +103,18 @@ che `importBuffers()` veniva ignorato. `0011` è compilato, linkato, installato:
 entrambi i test softpipe/Zink durano 20 s e terminano con `timeout` 124,
 senza quel SIGSEGV. Ciò dimostra la gestione del fallimento, non un frame.
 
+Diagnosi successiva: GDB su `EglDisplay::importDmaBufAsImage()` con
+`diagnostics/anland-egl-import.gdb` ha misurato `eglGetError()=0x300c`
+(`EGL_BAD_PARAMETER`). Input: un piano, 3000x1920, ABGR8888
+`0x34324241`, modifier 0, fd 41, offset 0, pitch 12032. `eglinfo` non
+annuncia `EGL_EXT_image_dma_buf_import` né `_modifiers` sul display
+surfaceless Mesa di sistema o su quello privato Zink/Turnip; neanche il
+device display software di sistema li annuncia. Il target
+`EGL_LINUX_DMA_BUF_EXT` richiede quell'estensione (specifica Khronos).
+Questo è uno **stop condition architetturale del percorso EGL corrente**:
+nessun import EGLImage supportato è dimostrato, non è prova che DRM sia
+universalmente obbligatorio. Non fingere un device DRM né dichiarare E.
+
 L'ultimo test consumer/probe è passato. L'Activity, il ponte compatible e il
 daemon sperimentali sono stati fermati il 2026-10-22; il socket isolato è
 stato rimosso dallo script di stop. L'APK installato e il KWin nel prefix
@@ -110,11 +123,12 @@ modificata né avviata su Anland.
 
 ## Prossimo prompt/milestone
 
-Ripresa dal livello **D**: misurare precisamente dove fallisce l'import dei
-dma-buf Android nel guest EGL (formato/modifier/fd/EGLImage), verificare il
-buffer selezionato e la fence. Il gate **E** richiede un import valido e un
-frame completato osservabile, non la sola consegna dei cinque FD. Avviare
-sempre daemon, ponte e Activity separatamente; usare solo KWin e Mesa privati.
+Ripresa dal livello **D** solo dopo una scelta architetturale fondata:
+identificare un reale import EGL/Vulkan utilizzabile dal guest senza DRM
+finto e senza mescolare glibc/Bionic, oppure rivalutare esplicitamente il
+bridge. Il gate **E** richiede un import valido e un frame completato
+osservabile, non la sola consegna dei cinque FD. Avviare daemon, ponte e
+Activity separatamente; usare solo KWin e Mesa privati.
 
 ## Ultimo prompt ricevuto (verbatim)
 

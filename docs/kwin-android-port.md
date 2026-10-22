@@ -202,3 +202,33 @@ After the last probe, the Android Activity, Termux compatible bridge and
 isolated daemon were stopped; the experimental socket was removed. The
 installed compatible APK and private KWin remain for the next test. No
 experimental KWin process was left running.
+
+## EGL import gate after level D
+
+With the consumer and private KWin restarted, GDB stopped at
+`EglDisplay::importDmaBufAsImage()` and then read `eglGetError() = 0x300c`
+(`EGL_BAD_PARAMETER`). The arguments observed with
+`diagnostics/anland-egl-import.gdb` were one plane, 3000×1920,
+DRM `ABGR8888` (`0x34324241`), modifier 0, FD 41, offset 0,
+and pitch 12032 bytes. This is the first buffer import; no EGLImage was
+created.
+
+`eglinfo` on the guest reports no `EGL_EXT_image_dma_buf_import` or
+`EGL_EXT_image_dma_buf_import_modifiers` on the system Mesa surfaceless
+softpipe display or the private Zink/Turnip surfaceless display. The system
+Mesa device display also lacks those extensions. KWin calls
+`eglCreateImageKHR(..., EGL_LINUX_DMA_BUF_EXT, ...)`, whose target is defined
+by [Khronos `EGL_EXT_image_dma_buf_import`](https://registry.khronos.org/EGL/extensions/EXT/EGL_EXT_image_dma_buf_import.txt).
+The missing advertised import capability is the supported API gate on these
+displays; the observed `EGL_BAD_PARAMETER` is consistent with it. Whether
+Android's hard-coded modifier 0 is accurate remains unverified and would be a
+separate issue after an import-capable EGL display exists.
+
+**Stop condition for the current EGL path:** there is no demonstrated route
+from the Android dma-buf FD to a renderable guest EGLImage. This does not
+establish that a DRM device is universally mandatory, but the current no-DRM
+surfaceless Mesa builds do not offer the required import contract. Do not add
+a fake DRM node, change `/usr`, load Bionic into KWin, or claim level E.
+The next architectural step is to identify a real EGL/Vulkan import path that
+can accept this Android buffer under the existing IPC boundary, or explicitly
+reassess the bridge design before further rendering patches.
