@@ -1,0 +1,27 @@
+diff --git a/src/backends/anland/anland_backend.cpp b/src/backends/anland/anland_backend.cpp
+--- a/src/backends/anland/anland_backend.cpp
++++ b/src/backends/anland/anland_backend.cpp
+@@ -506,9 +506,10 @@ void AnlandBackend::onReconnectTimer()
+-    // desktop. resumeRendering() runs unconditionally to keep inhibit/uninhibit
+-    // balanced regardless of whether the GL layer is attached yet.
++    // desktop. Resume only after all Android buffers import successfully.
+     AnlandEglLayer *layer = m_outputs[0]->eglLayer();
+-    if (layer) {
+-        layer->importBuffers(get_buf_count(m_display));
++    setupNotifiers();
++    if (!layer || !layer->importBuffers(get_buf_count(m_display))) {
++        qCWarning(KWIN_ANLAND) << "could not import Android dmabufs; leaving rendering inhibited";
++        m_outputs[0]->stopRendering();
++        return;
+     }
+-    setupNotifiers();
+     // Attach the fresh audio socket (a new socketpair was installed by pickup_fds).
+     anland_audio_set_fd(get_audio_fd(m_display));
+diff --git a/src/backends/anland/anland_egl_backend.cpp b/src/backends/anland/anland_egl_backend.cpp
+--- a/src/backends/anland/anland_egl_backend.cpp
++++ b/src/backends/anland/anland_egl_backend.cpp
+@@ -193,0 +194,4 @@ std::optional<OutputLayerBeginFrameInfo> AnlandEglLayer::doBeginFrame()
++    if (m_currentIndex < 0 || m_currentIndex >= m_bufCount || !m_renderTargets[m_currentIndex]) {
++        qCWarning(KWIN_ANLAND) << "no imported Android render target for buffer" << m_currentIndex;
++        return std::nullopt;
++    }

@@ -1,7 +1,7 @@
 diff --git a/src/core/gpumanager.cpp b/src/core/gpumanager.cpp
 --- a/src/core/gpumanager.cpp
 +++ b/src/core/gpumanager.cpp
-@@ -76,12 +76,17 @@
+@@ -76,11 +76,16 @@
      , m_udmabufDevId(getDevId(m_udmabuf))
      , m_udev(std::make_unique<Udev>())
      , m_udevMonitor(m_udev->createMonitor())

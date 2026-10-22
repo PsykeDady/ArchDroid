@@ -129,3 +129,76 @@ build and incremental `kwin_wayland` build could not be run; certification
 remains **A**.
 
 Sources: [Anland source and developer material](https://github.com/lfdevs/anland-termux), [KWin 6.7.5 release](https://download.kde.org/stable/plasma/6.7.5/), [Termux GPU packaging](https://github.com/termux/termux-packages/blob/master/packages/mesa/build.sh).
+
+## Runtime checkpoint 2026-10-22 — level D
+
+Local checkpoint: `build: reach Anland screen-info handshake with Android consumer`; no push.
+
+ADB again sees `AFAGBB4C09003033`. The repository started clean at
+`cf6c571`. The frozen Anland Termux source
+`b8568c1a5e0f1de46db288b3e05a2aba26c6f8c8` built its
+`compatibleDebug` Android consumer with AGP 9.2.1 and local SDK 36/NDK 29
+using host Gradle 9.8.1. The APK SHA-256 is
+`acd105fb0f56fdc02eafa1203efbdb93a118df3a6fc93727e70b11edab0126f7`.
+`adb install` succeeded; the upstream-compatible Binder bridge runs under the
+Termux UID and the Android Activity runs as `com.anland.termux`. The baseline
+diagnostics app and Termux:X11 were not changed. The repeatable local entry
+points are `scripts/build-anland-consumer.sh` and
+`scripts/anland-consumer-start.sh`.
+
+With `scripts/anland-bridge-start.sh`, the isolated daemon logged
+`consumer connected, 5 fds` and `screen info 3000x1920 fmt=1`.
+`scripts/anland-protocol-probe.sh` printed
+`ANLAND_PRODUCER_HANDSHAKE=OK width=3000 height=1920 format=1 refresh=120000`.
+The private KWin producer also passed `AnlandBackend::initialize()` and
+reached `Compositor::attemptOpenGLCompositing()`; that initializer requires
+nonzero `SCREEN_INFO`. This certifies level **D: Android → daemon → KWin screen
+information**, separately from the standalone probe. It does not certify a
+rendered or presented frame.
+
+The first consumer-connected KWin run crashed in
+`Compositor::collectCrashInformation()` because it dereferenced the absent
+`DrmDevice` for optional PCI metadata. Patch `0010` guards that lookup. Its
+`compositor.cpp.o` compiled, the private `libkwin.so.6.7.5` was relinked,
+and `scripts/install-kwin-android-runtime.sh` installed it only under
+`/root/.local/archdroid-kwin`. The next daemon run logged
+`fds delivered to producer`, but no dma-buf import or frame was verified.
+
+The default llvmpipe path then raised SIGILL at `index z3.s` in an anonymous
+JIT code page, an SVE instruction the tablet did not execute. A private
+`GALLIUM_DRIVER=softpipe` diagnostic instead reached
+`RenderTarget::transformedSize()` with no valid render target. The same
+SIGSEGV occurred with the previously built private Zink/Turnip Mesa. Source
+inspection found that `AnlandBackend::onReconnectTimer()` ignored the return
+from `AnlandEglLayer::importBuffers()` and resumed rendering even if import
+failed. Patch `0011` checks that result and guards the selected target in
+`doBeginFrame()`. The two changed objects compiled and `libkwin.so.6.7.5`
+linked and installed in the private prefix. Both `GALLIUM_DRIVER=softpipe`
+and private Zink/Turnip survived 20-second bounded KWin runs, exiting with
+`timeout` status 124 instead of SIGSEGV. This proves that the invalid target
+no longer crashes the compositor; it does not prove successful import or a
+displayed frame. The current gate is Android dma-buf → guest EGL import.
+
+A fresh `ARCHDROID_KWIN_PREPARE_ONLY=1` run initially caught a malformed
+hunk range in existing patch `0008`. Correcting its line counts made strict
+`git apply --check` pass. The preparation script now verifies the frozen
+KWin tarball SHA-256 and checks all patches `0001–0011`, including the exact
+anchor and final adjacency for `0011`'s insertion. The clean preparation
+command printed `Prepared /tmp/archdroid-kwin-6.7.5-anland-review`.
+It audits the sole expected upstream `InputMethod` reject and stops on any
+other rejection before transferring a source tree to the device.
+
+Reproduction of the KWin handshake uses the private executable with
+`XDG_RUNTIME_DIR=/tmp/archdroid-anland-run`,
+`ANLAND_SOCKET=/tmp/anland-archdroid/display_daemon.sock`,
+`ANLAND_NO_DRM_DEVICE=1`, `EGL_PLATFORM=surfaceless`, and
+`QT_QPA_PLATFORM=offscreen`, plus `--anland --socket=wayland-archdroid-anland
+--no-lockscreen --no-kactivities`. No Plasma process was launched on this
+backend. The next level requires a successful dma-buf import, a valid render
+target, and observable frame completion; the relay's FD delivery alone is
+insufficient.
+
+After the last probe, the Android Activity, Termux compatible bridge and
+isolated daemon were stopped; the experimental socket was removed. The
+installed compatible APK and private KWin remain for the next test. No
+experimental KWin process was left running.

@@ -17,6 +17,8 @@ EGL_6_PATCH="$ROOT/patches/kwin-6.7.5-anland/0006-anland-egl-backend-api-6.7.5.p
 MINIMAL_QML_EFFECTS_PATCH="$ROOT/patches/kwin-6.7.5-anland/0007-anland-minimal-qml-effects-6.7.5.patch"
 GPU_MANAGER_PATCH="$ROOT/patches/kwin-6.7.5-anland/0008-gpumanager-no-udev-monitor-6.7.5.patch"
 GPU_MANAGER_NOTIFIER_PATCH="$ROOT/patches/kwin-6.7.5-anland/0009-gpumanager-optional-notifier-6.7.5.patch"
+COMPOSITOR_NULL_DRM_PATCH="$ROOT/patches/kwin-6.7.5-anland/0010-compositor-null-drm-gpu-info-6.7.5.patch"
+BUFFER_IMPORT_GUARD_PATCH="$ROOT/patches/kwin-6.7.5-anland/0011-anland-failed-buffer-import-6.7.5.patch"
 PREFIX=/root/.local/archdroid-kwin
 
 apply_port_patch() {
@@ -86,11 +88,19 @@ verify_egl_backend_port() {
 test -d "$PATCH_SOURCE/.git" || { echo "set ANLAND_KWIN_SOURCE to a checkout at $ANLAND_KWIN_COMMIT" >&2; exit 2; }
 test "$(git -C "$PATCH_SOURCE" rev-parse HEAD)" = "$ANLAND_KWIN_COMMIT" || { echo 'wrong Anland KWin revision' >&2; exit 2; }
 test -f "$TARBALL" || curl -fL -o "$TARBALL" "$URL"
+echo "6baa910b732d93c48c90f9c1cc685cc93d0b8de0cdf138c24192c045bc3a48e2  $TARBALL" | sha256sum -c -
 rm -rf "$WORK"; mkdir -p "$WORK"; tar -C "$WORK" --strip-components=1 -xf "$TARBALL"
-patch --batch -d "$WORK" -p1 < "$PATCH_SOURCE/debian/patches/Add-support-for-Anland-display-daemon.patch" || true
-if test -f "$WORK/src/inputmethod.cpp.rej"; then
-  echo 'EXPECTED_GATE: optional input-method hunk needs a 6.7.5 port; backend sources were imported.'
+upstream_patch_status=0
+patch --batch -d "$WORK" -p1 < "$PATCH_SOURCE/debian/patches/Add-support-for-Anland-display-daemon.patch" || upstream_patch_status=$?
+mapfile -t rejected_hunks < <(rg --files "$WORK" -g '*.rej')
+if [[ $upstream_patch_status -ne 1 || ${#rejected_hunks[@]} -ne 1 || ${rejected_hunks[0]} != "$WORK/src/inputmethod.cpp.rej" ]] \
+  || ! rg -F --quiet 'commitText' "$WORK/src/inputmethod.cpp.rej"; then
+  echo 'PATCH_INTEGRITY_FAILURE: unexpected Anland upstream patch rejection' >&2
+  exit 1
 fi
+require_final_source 'class KWIN_EXPORT AnlandBackend : public OutputBackend' src/backends/anland/anland_backend.h
+require_final_source 'parser.addOption(anlandOption);' src/main_wayland.cpp
+echo 'Expected upstream InputMethod reject identified; 0002 supplies its 6.7 port.'
 apply_strict_port_patch "$NO_DRM_PATCH"
 apply_strict_port_patch "$INPUTMETHOD_PATCH"
 apply_strict_port_patch "$EGLBACKEND_PATCH"
@@ -104,6 +114,26 @@ apply_strict_port_patch "$MINIMAL_QML_EFFECTS_PATCH"
 apply_strict_port_patch "$GPU_MANAGER_PATCH"
 apply_strict_port_patch "$GPU_MANAGER_NOTIFIER_PATCH"
 require_final_source 'if (m_udevMonitor) {' src/core/gpumanager.cpp
+apply_strict_port_patch "$COMPOSITOR_NULL_DRM_PATCH"
+require_final_source 'if (const auto drmDevice = backend->drmDevice()) {' src/compositor.cpp
+require_final_source 'm_currentIndex = get_selected_idx(m_display);' src/backends/anland/anland_egl_backend.cpp
+# The frozen Anland source has the selected-index assignment at this exact
+# position. The second hunk is an insertion; validate its anchor before and
+# its adjacency after applying the complete patch.
+if [[ $(sed -n '193p' "$WORK/src/backends/anland/anland_egl_backend.cpp") != '    m_currentIndex = get_selected_idx(m_display);' ]]; then
+  echo 'PATCH_INTEGRITY_FAILURE: selected-index insertion anchor moved' >&2
+  exit 1
+fi
+echo "Checking $(basename "$BUFFER_IMPORT_GUARD_PATCH")"
+git -C "$WORK" apply --no-index --check --unidiff-zero "$BUFFER_IMPORT_GUARD_PATCH"
+echo "Applying $(basename "$BUFFER_IMPORT_GUARD_PATCH")"
+git -C "$WORK" apply --no-index --unidiff-zero "$BUFFER_IMPORT_GUARD_PATCH"
+require_final_source 'could not import Android dmabufs; leaving rendering inhibited' src/backends/anland/anland_backend.cpp
+require_final_source 'no imported Android render target for buffer' src/backends/anland/anland_egl_backend.cpp
+if ! rg -U -F --quiet $'m_currentIndex = get_selected_idx(m_display);\n    if (m_currentIndex < 0' "$WORK/src/backends/anland/anland_egl_backend.cpp"; then
+  echo 'PATCH_INTEGRITY_FAILURE: Android render target guard is not adjacent to the selected index' >&2
+  exit 1
+fi
 echo "Prepared $WORK with the private no-DRM port."
 if [[ ${ARCHDROID_KWIN_PREPARE_ONLY:-0} == 1 ]]; then
   exit 0
