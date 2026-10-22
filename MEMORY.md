@@ -24,9 +24,15 @@ Il failure `qmltyperegistrar` è vanilla KWin/KDecoration + Qt 6.11.2, non Anlan
 
 ## Checkpoint e patchset
 
-- Checkpoint corrente: commit locale `docs: identify Anland EGL dma-buf import gate`
-  dopo `62c27c8 build: reach Anland screen-info handshake with Android consumer`.
-  Il livello D è salvato; il gate E è architetturale. Non fare push.
+- Checkpoint corrente salvato in HEAD `b4e0971` (`docs: identify Anland EGL
+  dma-buf import gate`), dopo `62c27c8 build: reach Anland screen-info
+  handshake with Android consumer`. Il livello D è salvato: il probe ha
+  osservato `SCREEN_INFO 3000x1920 fmt=1` end-to-end e il KWin privato ha
+  superato `AnlandBackend::initialize()`. Il gate E resta architetturale:
+  `EGL_BAD_PARAMETER` (`0x300c`) e nessuna estensione EGL dma-buf annunciata
+  dal guest, quindi non è dimostrato alcun import/frame. Da questo checkpoint
+  i processi sperimentali sono fermi e il socket isolato è assente. Worktree
+  pulito; non fare push.
 - `0001`: no-DRM; non richiedere `/dev/dri`.
 - `0002`: InputMethod.
 - `0003`: primo port EGL 6.7.
