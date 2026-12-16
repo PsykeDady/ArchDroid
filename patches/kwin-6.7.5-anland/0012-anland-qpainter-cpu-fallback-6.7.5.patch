@@ -1,0 +1,247 @@
+From: ArchDroid <noreply@archdroid.local>
+Subject: [PATCH] anland: add synchronized QPainter dma-buf fallback
+
+The Android qcom,system dma-bufs are CPU mappable through the existing
+SCM_RIGHTS transport, while the current surfaceless EGL display cannot import
+them. Add a deliberately explicit CPU fallback: QPainter paints the selected
+slot through a MAP_SHARED mapping bracketed by DMA_BUF_IOCTL_SYNC. The existing
+selection eventfd and render-done fence socket retain their ownership and pacing.
+
+--- a/src/backends/anland/CMakeLists.txt
++++ b/src/backends/anland/CMakeLists.txt
+@@ -2,3 +2,4 @@ target_sources(kwin PRIVATE
+     anland_backend.cpp
+     anland_egl_backend.cpp
++    anland_qpainter_backend.cpp
+     anland_input.cpp
+--- a/src/backends/anland/anland_backend.h
++++ b/src/backends/anland/anland_backend.h
+@@ -34,5 +34,7 @@ class DrmDevice;
+ class DrmDevice;
+ class EglBackend;
+ class EglDisplay;
++class QPainterBackend;
++class AnlandQPainterLayer;
+ class RenderDevice;
+ class InputBackend;
+@@ -48,4 +48,9 @@ public:
+     bool initialize() override;
+ 
+     std::unique_ptr<EglBackend> createOpenGLBackend() override;
++    std::unique_ptr<QPainterBackend> createQPainterBackend() override;
++    void setQPainterLayer(AnlandQPainterLayer *layer)
++    {
++        m_qPainterLayer = layer;
++    }
+     std::unique_ptr<InputBackend> createInputBackend() override;
+@@ -110,4 +115,5 @@ private:
+     std::unique_ptr<RenderDevice> m_renderDevice;
+     QVector<AnlandOutput *> m_outputs;
+     std::unique_ptr<AnlandInputDevice> m_inputDevice;
++    AnlandQPainterLayer *m_qPainterLayer = nullptr;
+ 
+--- a/src/backends/anland/anland_backend.cpp
++++ b/src/backends/anland/anland_backend.cpp
+@@ -8,4 +8,5 @@
+ #include "anland_audio.h"
+ #include "anland_camera.h"
+ #include "anland_egl_backend.h"
++#include "anland_qpainter_backend.h"
+ #include "anland_input.h"
+@@ -193,4 +194,9 @@ std::unique_ptr<EglBackend> AnlandBackend::createOpenGLBackend()
+     return std::make_unique<AnlandEglBackend>(this);
+ }
+ 
++std::unique_ptr<QPainterBackend> AnlandBackend::createQPainterBackend()
++{
++    return std::make_unique<AnlandQPainterBackend>(this);
++}
++
+ std::unique_ptr<InputBackend> AnlandBackend::createInputBackend()
+@@ -203,3 +209,3 @@ QList<CompositingType> AnlandBackend::supportedCompositors() const
+ {
+-    return QList<CompositingType>{OpenGLCompositing};
++    return QList<CompositingType>{OpenGLCompositing, QPainterCompositing};
+ }
+@@ -502,10 +511,13 @@ void AnlandBackend::onReconnectTimer()
+     // resume the RenderLoop (uninhibit, balancing the inhibit from onConsumerLost),
+     // and mark the layer dirty. scheduleRepaint() keeps the layer's needsRepaint()
+     // true so the next composite() paints into the new dmabufs even on an idle
+-    // desktop. Resume only after all Android buffers import successfully.
+-    AnlandEglLayer *layer = m_outputs[0]->eglLayer();
++    // desktop. Resume only after the active renderer imports or maps all buffers.
++    AnlandEglLayer *eglLayer = m_outputs[0]->eglLayer();
++    AnlandQPainterLayer *qpainterLayer = m_qPainterLayer;
+     setupNotifiers();
+-    if (!layer || !layer->importBuffers(get_buf_count(m_display))) {
+-        qCWarning(KWIN_ANLAND) << "could not import Android dmabufs; leaving rendering inhibited";
++    const bool ready = eglLayer ? eglLayer->importBuffers(get_buf_count(m_display))
++        : qpainterLayer ? qpainterLayer->importBuffers(get_buf_count(m_display)) : false;
++    if (!ready) {
++        qCWarning(KWIN_ANLAND) << "could not prepare Android buffers; leaving rendering inhibited";
+         m_outputs[0]->stopRendering();
+         return;
+@@ -524,6 +538,8 @@ void AnlandBackend::onReconnectTimer()
+     push_resources_request(m_display, SERVICE_TYPE_CAMERA, nullptr);
+     m_outputs[0]->resumeRendering();
+-    if (layer) {
+-        layer->addDeviceRepaint(Region::infinite());
++    if (eglLayer) {
++        eglLayer->addDeviceRepaint(Region::infinite());
++    } else {
++        qpainterLayer->addDeviceRepaint(Region::infinite());
+     }
+ }
+--- /dev/null
++++ b/src/backends/anland/anland_qpainter_backend.h
+@@ -0,0 +1,49 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#pragma once
++
++#include "core/outputlayer.h"
++#include "core/renderbackend.h"
++#include "qpainter/qpainterbackend.h"
++#include <QImage>
++#include <array>
++#include <memory>
++
++namespace KWin
++{
++class AnlandBackend;
++class AnlandOutput;
++class OutputFrame;
++class AnlandQPainterLayer : public OutputLayer
++{
++public:
++    AnlandQPainterLayer(AnlandOutput *output, AnlandBackend *backend);
++    ~AnlandQPainterLayer() override;
++    bool importBuffers(int count);
++    void releaseBuffers() override;
++    std::optional<OutputLayerBeginFrameInfo> doBeginFrame() override;
++    bool doEndFrame(const Region &, const Region &, OutputFrame *frame) override;
++    DrmDevice *scanoutDevice() const override;
++    FormatModifierMap supportedDrmFormats() const override;
++private:
++    struct Buffer { int fd = -1; void *map = nullptr; size_t size = 0; QImage image; };
++    bool sync(Buffer &buffer, uint64_t flags);
++    AnlandOutput *const m_output;
++    AnlandBackend *const m_backend;
++    std::array<Buffer, 8> m_buffers;
++    int m_count = 0;
++    int m_current = -1;
++    std::unique_ptr<CpuRenderTimeQuery> m_renderTime;
++};
++class AnlandQPainterBackend : public QPainterBackend
++{
++    Q_OBJECT
++public:
++    explicit AnlandQPainterBackend(AnlandBackend *backend);
++    ~AnlandQPainterBackend() override;
++    QList<OutputLayer *> compatibleOutputLayers(BackendOutput *output) override;
++private:
++    AnlandBackend *const m_backend;
++    AnlandOutput *m_output = nullptr;
++    std::unique_ptr<AnlandQPainterLayer> m_layer;
++};
++}
+--- /dev/null
++++ b/src/backends/anland/anland_qpainter_backend.cpp
+@@ -0,0 +1,97 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "anland_qpainter_backend.h"
++#include "anland_backend.h"
++#include "anland_logging.h"
++#include "anland_output.h"
++#include "core/renderbackend.h"
++#include <drm_fourcc.h>
++#include <cerrno>
++#include <linux/dma-buf.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++namespace KWin
++{
++AnlandQPainterLayer::AnlandQPainterLayer(AnlandOutput *output, AnlandBackend *backend)
++    : OutputLayer(output, OutputLayerType::Primary), m_output(output), m_backend(backend) {}
++AnlandQPainterLayer::~AnlandQPainterLayer() { releaseBuffers(); }
++bool AnlandQPainterLayer::sync(Buffer &buffer, uint64_t flags)
++{
++    dma_buf_sync sync{.flags = flags};
++    if (ioctl(buffer.fd, DMA_BUF_IOCTL_SYNC, &sync) == 0) return true;
++    qCWarning(KWIN_ANLAND) << "Android dma-buf CPU sync failed" << errno;
++    return false;
++}
++void AnlandQPainterLayer::releaseBuffers()
++{
++    if (m_current >= 0 && m_current < m_count) sync(m_buffers[m_current], DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW);
++    m_current = -1;
++    m_renderTime.reset();
++    for (Buffer &buffer : m_buffers) {
++        buffer.image = QImage();
++        if (buffer.map) munmap(buffer.map, buffer.size);
++        if (buffer.fd >= 0) close(buffer.fd);
++        buffer = {};
++    }
++    m_count = 0;
++}
++bool AnlandQPainterLayer::importBuffers(int count)
++{
++    releaseBuffers();
++    if (count <= 0 || count > int(m_buffers.size())) return false;
++    for (int i = 0; i < count; i++) {
++        buf_info info;
++        const int source = get_dmabuf_fd_at(m_backend->display(), i);
++        if (source < 0 || get_dmabuf_info_at(m_backend->display(), i, &info) < 0 || !info.width || !info.height || !info.stride) goto fail;
++        Buffer &buffer = m_buffers[i];
++        buffer.size = size_t(info.stride) * info.height;
++        buffer.fd = dup(source);
++        buffer.map = buffer.fd >= 0 ? mmap(nullptr, buffer.size, PROT_READ | PROT_WRITE, MAP_SHARED, buffer.fd, 0) : MAP_FAILED;
++        if (buffer.map == MAP_FAILED) { buffer.map = nullptr; goto fail; }
++        buffer.image = QImage(static_cast<uchar *>(buffer.map), info.width, info.height, info.stride, QImage::Format_RGBA8888_Premultiplied);
++        if (buffer.image.isNull()) goto fail;
++        if (i == 0 && QSize(info.width, info.height) != m_output->modeSize()) m_output->resize(QSize(info.width, info.height));
++    }
++    m_count = count;
++    qCInfo(KWIN_ANLAND) << "mapped Android dma-bufs for QPainter CPU fallback" << count;
++    return true;
++fail:
++    qCWarning(KWIN_ANLAND) << "failed to map Android dma-buf for QPainter" << errno;
++    releaseBuffers();
++    return false;
++}
++std::optional<OutputLayerBeginFrameInfo> AnlandQPainterLayer::doBeginFrame()
++{
++    m_current = get_selected_idx(m_backend->display());
++    if (m_current < 0 || m_current >= m_count || !sync(m_buffers[m_current], DMA_BUF_SYNC_START | DMA_BUF_SYNC_RW)) { m_current = -1; return std::nullopt; }
++    m_renderTime = std::make_unique<CpuRenderTimeQuery>();
++    return OutputLayerBeginFrameInfo{.renderTarget = RenderTarget(&m_buffers[m_current].image), .repaint = Region::infinite()};
++}
++bool AnlandQPainterLayer::doEndFrame(const Region &, const Region &, OutputFrame *frame)
++{
++    if (m_current < 0 || m_current >= m_count) return false;
++    if (m_renderTime) { m_renderTime->end(); frame->addRenderTimeQuery(std::move(m_renderTime)); }
++    const bool ok = sync(m_buffers[m_current], DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW);
++    m_current = -1;
++    return ok;
++}
++DrmDevice *AnlandQPainterLayer::scanoutDevice() const { return nullptr; }
++FormatModifierMap AnlandQPainterLayer::supportedDrmFormats() const { return {{DRM_FORMAT_ABGR8888, {DRM_FORMAT_MOD_LINEAR}}}; }
++AnlandQPainterBackend::AnlandQPainterBackend(AnlandBackend *backend) : m_backend(backend)
++{
++    const auto outputs = backend->outputs();
++    if (outputs.size() != 1) { setFailed(QStringLiteral("Anland requires one output")); return; }
++    m_output = static_cast<AnlandOutput *>(outputs.front());
++    m_layer = std::make_unique<AnlandQPainterLayer>(m_output, backend);
++    backend->setQPainterLayer(m_layer.get());
++}
++AnlandQPainterBackend::~AnlandQPainterBackend()
++{
++    m_backend->setQPainterLayer(nullptr);
++}
++QList<OutputLayer *> AnlandQPainterBackend::compatibleOutputLayers(BackendOutput *output)
++{
++    return output == m_output && m_layer ? QList<OutputLayer *>{m_layer.get()} : QList<OutputLayer *>{};
++}
++}
++#include "moc_anland_qpainter_backend.cpp"

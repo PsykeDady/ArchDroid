@@ -11,7 +11,8 @@ superficie di visualizzazione; Termux non serve a runtime.
 ```sh
 ./scripts/build.sh                 # scarica PRoot fissato + compila
 ./scripts/install.sh               # adb install -r
-./scripts/push-plasma-snapshot.sh  # snapshot pacchetti Plasma 6.7.5 → storage privato app
+./scripts/push-plasma-snapshot.sh  # snapshot Plasma 6.7.5 (+ artifacts/plasma-extra) → storage privato app
+./scripts/build-kscreen.sh         # ricompila kscreen 6.7.5 nel guest (richiede desktop installato)
 ./scripts/dev-cycle.sh             # build → install → avvio → log → verifica
 ./scripts/app-doctor.sh            # probe del guest via run-as (opzionale: comando guest)
 ```
@@ -79,9 +80,20 @@ rompe il desktop). Lo snapshot va in `files/plasma-repo` (privato, montato come
 
 - Input Termux:X11 in modalità trackpad di default (il tocco muove il puntatore);
   modalità touch diretto da impostare nelle preferenze di Termux:X11.
-- Rotazione: la finestra KWin ha dimensione fissa all'avvio; dopo una rotazione
-  usare *Riavvia desktop*. Scala 1 su 1920 px: UI piccola (`ARCHDROID_SCALE`
-  nel guest, non esposto in UI).
+- Rotazione: `archdroid-fit` (helper Xlib compilato nel guest, log
+  `/tmp/archdroid-run/fit.log`) ridimensiona la finestra KWin alla nuova root X;
+  KWin adatta l'output. Verificato dall'operatore ruotando il tablet.
+- Scala / impostazioni schermo: `kscreen` manca dallo snapshot ed è ricompilato
+  per aarch64 (`packaging/kscreen/PKGBUILD` = PKGBUILD Arch 6.7.5-1 + aarch64,
+  senza `kimageformats`; `scripts/build-kscreen.sh` compila sul tablet in ~5 min,
+  sorgente verificato sha256). Pacchetto non firmato in
+  `artifacts/plasma-extra/` → `files/plasma-repo/extra/`, installato con
+  `pacman -U` da `desktop-setup.sh`. Verificato: *Impostazioni → Configurazione
+  schermo* si apre; cambio scala via kscreen applicato e salvato.
+  KWin 6.7.5 ignora `--scale`: vale `/root/.config/kwinoutputconfig.json`.
+  `session.sh` lo crea con la scala dell'app se manca e lo sovrascrive solo
+  subito dopo una scelta in *Scala desktop* (`ARCHDROID_SCALE_FORCE=1`);
+  altrimenti comanda Plasma.
 - Rendering software (~1–2 FPS a riposo); nessuna GPU/audio.
 - Snapshot non distribuito con l'APK (2,3 GB): serve `push-plasma-snapshot.sh`
   dalla baseline Termux o una directory host di pacchetti.

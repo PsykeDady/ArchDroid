@@ -220,7 +220,7 @@ public final class ArchService extends Service {
                 if (!socket.exists()) throw new java.io.IOException("Il socket X11 non è comparso, vedi display.log");
                 displayReady = true;
                 desktopState(Desktop.STARTING, "avvio di KWin e Plasma (fino a 2 minuti)");
-                Process session = runtime.start("/usr/bin/dbus-run-session", "--", "/bin/bash", "/usr/local/lib/archdroid/session.sh");
+                Process session = runtime.start("/usr/bin/env", "ARCHDROID_SCALE=" + scale(), "ARCHDROID_SCALE_FORCE=" + (takeScaleChange() ? "1" : "0"), "/usr/bin/dbus-run-session", "--", "/bin/bash", "/usr/local/lib/archdroid/session.sh");
                 synchronized (this) { plasma = session; }
                 pump(session, "plasma");
                 for (int n = 0; n < 240 && !ready.exists(); n++) {
@@ -235,6 +235,25 @@ public final class ArchService extends Service {
                 if (run == generation) { stopProcesses(); displayReady = false; desktopState(Desktop.FAILED, String.valueOf(problem.getMessage())); }
             }
         }, "archdroid-desktop").start();
+    }
+
+    /** KWin output scales offered in the panel; "1" is the verified baseline. */
+    static final String[] SCALES = {"1", "1.25", "1.5", "1.75", "2"};
+
+    String scale() {
+        String value = getSharedPreferences("archdroid", MODE_PRIVATE).getString("scale", "1");
+        return java.util.Arrays.asList(SCALES).contains(value) ? value : "1";
+    }
+
+    /** True once after the panel changed the scale: only then it overrides Plasma's own setting. */
+    private boolean scaleChanged;
+
+    private synchronized boolean takeScaleChange() { boolean changed = scaleChanged; scaleChanged = false; return changed; }
+
+    synchronized void setScale(String value) {
+        scaleChanged = true;
+        getSharedPreferences("archdroid", MODE_PRIVATE).edit().putString("scale", value).apply();
+        Logs.write(this, "android", "desktop scale set to " + value);
     }
 
     private synchronized void stopProcesses() {

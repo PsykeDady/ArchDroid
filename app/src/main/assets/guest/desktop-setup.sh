@@ -50,6 +50,10 @@ for optional in breeze dolphin kate noto-fonts gdb; do
     pacman -Si "$optional" >/dev/null 2>&1 && wanted+=("$optional")
 done
 pacman -Suu --needed --noconfirm "${wanted[@]}"
+# Packages rebuilt by ArchDroid against the snapshot (unsigned, local build:
+# packaging/*/PKGBUILD, scripts/build-kscreen.sh). Dependencies come from the snapshot.
+extra=("$repo"/extra/*.pkg.tar.xz "$repo"/extra/*.pkg.tar.zst)
+((${#extra[@]} == 0)) || pacman -U --needed --noconfirm "${extra[@]}"
 # The stock rootfs ships an empty machine-id (meant for first boot under systemd).
 if ! grep -qE '^[0-9a-f]{32}$' /etc/machine-id 2>/dev/null; then
     rm -f /etc/machine-id

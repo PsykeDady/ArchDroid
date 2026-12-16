@@ -140,7 +140,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             panelStatus.setTextColor(Color.LTGRAY);
             panelStatus.setPadding(pad, 0, pad, dp(12));
             root.addView(panelStatus);
-            String[] labels = {"Apri desktop", "Riavvia desktop", "Arresta desktop", "Terminale", "Stato del sistema", "Arresta tutto ed esci"};
+            String[] labels = {"Apri desktop", "Riavvia desktop", "Arresta desktop", "Scala desktop", "Terminale", "Stato del sistema", "Arresta tutto ed esci"};
             for (String label : labels) {
                 Button button = new Button(this);
                 button.setText(label);
@@ -150,6 +150,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
                         case "Apri desktop": desktopOpened = false; wantPanel = false; service.startDesktop(); desktopChanged(); break;
                         case "Riavvia desktop": service.stopDesktop(); desktopOpened = false; wantPanel = false; service.startDesktop(); break;
                         case "Arresta desktop": wantPanel = true; service.stopDesktop(); break;
+                        case "Scala desktop": chooseScale(); break;
                         case "Terminale": wantTerminal = true; render(); break;
                         case "Stato del sistema": showStatus(); break;
                         default: quit();
@@ -163,6 +164,23 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         }
         if (!wantPanel && service.desktop() == ArchService.Desktop.STOPPED) service.startDesktop();
         desktopChanged();
+    }
+
+    /** Plasma has no display KCM here (no kscreen): the scale is chosen in the app. */
+    private void chooseScale() {
+        String[] values = ArchService.SCALES;
+        int current = java.util.Arrays.asList(values).indexOf(service.scale());
+        String[] labels = new String[values.length];
+        for (int i = 0; i < values.length; i++) labels[i] = values[i].replace('.', ',') + "×";
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Scala del desktop (riavvia Plasma)")
+            .setSingleChoiceItems(labels, current, (dialog, which) -> {
+                dialog.dismiss();
+                service.setScale(values[which]);
+                service.stopDesktop(); desktopOpened = false; wantPanel = false; service.startDesktop();
+            })
+            .setNegativeButton("Annulla", null)
+            .show();
     }
 
     @Override public void desktopChanged() {

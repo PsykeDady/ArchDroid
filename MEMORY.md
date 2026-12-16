@@ -40,8 +40,20 @@ Do not reverse:
 - pacman.conf: `DisableSandbox*` on, `CheckSpace` off. `--link2symlink`. Rootfs URL HTTP-only (`usesCleartextTraffic`), MD5-checked.
 
 Verified on device (2026-12-16): rootfs install, desktop install from snapshot (~18 min, `ARCHDROID_DESKTOP_OK`), app open → Plasma full-screen (X root 1920x2732 portrait, scale 1), touch/click opens Kickoff, cold restart OK, `dev-cycle.sh` PASS (`screen=panel`); earlier: shell, pacman, DNS/HTTPS, APK update keeps rootfs.
-NOT verified: rotation (KWin size fixed at start → "Riavvia desktop"), apps (Konsole/Dolphin/Kate), offline rootfs archive, interrupted download, long background run, hardware keyboard.
-Known UX gaps: Termux:X11 default trackpad input mode; tiny UI at scale 1; software rendering ~1–2 FPS idle; snapshot not bundled.
+NOT verified: apps (Konsole/Dolphin/Kate), offline rootfs archive, interrupted download, long background run, hardware keyboard.
+Scale/display KCM: snapshot lacks kscreen ⇒ rebuilt: `packaging/kscreen/PKGBUILD` (Arch 6.7.5-1 + aarch64, pkgrel 1.1, no kimageformats) via `scripts/build-kscreen.sh` (makepkg in guest as fake uid 1000, `APP_DOCTOR_ROOT=0`) → `artifacts/plasma-extra/*.pkg.tar.xz` (unsigned, gitignored) → app `files/plasma-repo/extra/` → `desktop-setup.sh` `pacman -U`. Installed + verified on tablet (Display Configuration opens; kscreen-doctor scale change applied/saved).
+KWin 6.7.5 IGNORES `--scale`; scale = `/root/.config/kwinoutputconfig.json` (else DPI guess = 1). session.sh seeds it from app pref if missing; overwrites only when `ARCHDROID_SCALE_FORCE=1` (set once by panel "Scala desktop", `ArchService.setScale`). Otherwise Plasma settings win.
+Rotation: `assets/guest/archdroid-fit.c` (built by session.sh when source changes; log `/tmp/archdroid-run/fit.log`) resizes KWin window to X root; KWin resizes output. Verified by operator.
+app-doctor.sh: must `cd /data/data/<pkg>/files` (link2symlink stores absolute `/data/data/...` paths; `/data/user/0` breaks exec of hardlinked files); binds `files/plasma-repo` → `/mnt/plasma-repo`.
+Known UX gaps: Termux:X11 default trackpad input mode; software rendering ~1–2 FPS idle; snapshot not bundled.
+
+### Fresh install (clear app data wipes rootfs AND `files/plasma-repo` + `extra/`)
+1. Termux:X11 installed. 2. `./scripts/install.sh` (if needed). 3. `./scripts/push-plasma-snapshot.sh` (works before first app start; source = Termux baseline pacman cache, read-only; also pushes `artifacts/plasma-extra/`). 4. Open app → Installa (rootfs via network ~2 min, desktop ~18 min). Without step 3 the desktop stage fails with exit 20; push, then retry.
+After clear data: scale pref lost → seeded 1 (change in Plasma Display Configuration or panel).
+Not yet tested end-to-end: fresh install including kscreen via `desktop-setup.sh` `pacman -U`.
+
+### Operator testing (from 2026-12-16)
+Operator will wipe app data, redo full install, and try creating a normal guest user. Note: app always runs PRoot `-0` (guest root); session/terminal have no non-root user support yet. Ask for results first next session.
 
 ## Track 2: Termux baseline
 

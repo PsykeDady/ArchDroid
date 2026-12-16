@@ -21,5 +21,12 @@ else
     tar=/data/data/com.termux/files/usr/bin/tar
     adb shell "run-as com.termux sh -c 'cd $cache && $tar -cf - --exclude=\"*.part\" .' | run-as $pkg tar -xf - -C files/plasma-repo"
 fi
+# ArchDroid rebuilds (kscreen, scripts/build-kscreen.sh) → files/plasma-repo/extra.
+extra=$(cd "$(dirname "$0")/.." && pwd)/artifacts/plasma-extra
+if compgen -G "$extra/*.pkg.tar.*" >/dev/null; then
+    adb shell "run-as $pkg mkdir -p files/plasma-repo/extra"
+    tar -cf - -C "$extra" . | adb exec-in "run-as $pkg tar -xf - -C files/plasma-repo/extra"
+    echo "extra packages: $(ls "$extra")"
+fi
 adb shell "run-as $pkg sh -c 'ls files/plasma-repo | grep -v sig\$ | grep -c pkg.tar; ls files/plasma-repo | grep \"^kwin-6\"; du -sm files/plasma-repo'"
 echo "Then start the app (or rerun its installer) to install the desktop."
