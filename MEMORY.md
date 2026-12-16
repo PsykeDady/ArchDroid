@@ -1,141 +1,81 @@
-# ArchDroid — memoria operativa per AI
+# ArchDroid — AI operational memory
 
-Aggiornata: 2026-10-22. Leggere integralmente prima di agire.
+Updated 2026-12-16. Rules: `AGENTS.md` (no Git writes by agents, ever).
+After reading: wait for explicit operator instructions; do not resume builds/ADB on your own.
+Shell: zsh on host; use `export ANDROID_SERIAL=AFAGBB4C09003033` + bash scripts (`device.sh` needs bash).
 
-## Regole permanenti
+## Project
 
-1. Dopo questa lettura, attendere sempre istruzioni esplicite dell'utente: non riprendere autonomamente build, ADB, patch o commit.
-2. Prima di ogni attività leggere `requirements.md`, documentazione pertinente (specialmente `docs/kwin-android-port.md`), script, evidenze, `git status`, HEAD e diff. Preservare il worktree.
-3. Mai fare `git push` senza ordine esplicito. Mai reset/check-out distruttivi o rimozioni ampie.
-4. Aggiornare questo file e la documentazione pertinente ogni volta che si ottiene un passo in più, prima del report/checkpoint: includere comando, evidenza, livello A–I e gate successivo.
-5. Patch KWin: applicabilità verificata, applicazione atomica, assert post-patch; abort se manca una trasformazione obbligatoria. Nessuna applicazione parziale silenziosa.
-6. Non modificare `/usr`, KWin di sistema, launcher baseline; non avviare Plasma sul backend sperimentale. Vietati root Android, SELinux permissive, patch kernel/bootloader, downgrade Qt/KDE/Mesa e redesign del protocollo.
-7. Root solo per sviluppo/provisioning; non creare ancora l'utente Linux normale.
+Arch Linux ARM64 on non-rooted Android tablet HONOR ROD2-W09 (Android 16/API 36,
+arm64, ADB serial `AFAGBB4C09003033`, 3000x1920). Spec: `requirements.md — Android Linux Desktop Environment.md`.
+Three tracks:
 
-## Storia del progetto
+1. **Standalone APK `it.archdroid.app`** — installs Arch + Plasma 6.7.5; opening app shows Plasma. WORKING (verified 2026-12-16).
+2. **Termux baseline** — Termux + PRoot + Termux:X11 + system KWin (X11 windowed, QPainter) → Plasma 6. Stable; must stay intact. Its pacman cache is the APK's Plasma snapshot source.
+3. **Anland KWin port (Milestone 9.2)** — experimental GPU/dma-buf presentation. Paused at level D.
 
-ArchDroid esegue Arch Linux/Plasma 6 in PRoot su Termux Android. La baseline stabile è Plasma 6 Wayland con KWin di sistema, `X11WindowedBackend`, QPainter e Termux:X11; deve restare intatta.
+## Track 1: APK (`app/`)
 
-La Milestone 9.2 porta il backend Anland dal KWin 6.3.6 congelato a KWin 6.7.5 in `/root/.local/archdroid-kwin/`. Anland collega KWin glibc a daemon Bionic e Activity Android tramite socket Unix, SCM_RIGHTS, dma-buf e fence; KWin non carica librerie Bionic.
+Docs: `docs/apk-launcher.md`. Build `./scripts/build.sh` → `app/build/outputs/apk/debug/app-debug.apk`.
+Device check: `./scripts/dev-cycle.sh` (force-stops app = kills desktop/shell). Guest probe: `./scripts/app-doctor.sh ['guest cmd']` (run-as; no `/mnt/*` binds).
+Snapshot: `./scripts/push-plasma-snapshot.sh [hostdir]` → app `files/plasma-repo` (guest `/mnt/plasma-repo`).
 
-Input congelati: KWin 6.7.5 SHA-256 `6baa910b732d93c48c90f9c1cc685cc93d0b8de0cdf138c24192c045bc3a48e2`; Anland KWin `beea4c3d22f08100b1b3acda1bd502e87bb1a347`; Qt guest 6.11.2; ADB `AFAGBB4C09003033`.
+- `app/src/main/java/it/archdroid/app/`
+  - `MainActivity` installer / control panel / `TerminalView`. Launch without extras auto-starts desktop and opens `com.termux.x11/.MainActivity`. Extras: `run_id`, `auto_install`, `panel` (bool).
+  - `ArchService` foreground (specialUse): installer thread, `TerminalSession`, desktop state machine (`startDesktop`: X server → wait `rootfs/tmp/.X11-unix/X1` → `dbus-run-session session.sh` → wait `rootfs/tmp/archdroid-run/ready`).
+  - `Installer` rootfs (HTTP→MD5→gzip→`TarExtractor`, `provision.sh`, marker `files/rootfs.installed`) then desktop (`desktop-setup.sh`, marker `files/desktop.installed`).
+  - `ArchRuntime` paths + PRoot argv/env; binds external files dir → `/mnt/android`, `files/plasma-repo` → `/mnt/plasma-repo`.
+  - `Diagnostics`, `Logs` (`files/logs/{android,install,runtime,display,plasma}.log`, logcat tag `ArchDroid`).
+- Guest assets `app/src/main/assets/guest/` → `/usr/local/lib/archdroid/`: `session.sh` (KWin nested in X :1, size = X root, `ARCHDROID_SCALE` default 1, `KWIN_COMPOSE=Q`, udev shim LD_PRELOAD, logs `/tmp/archdroid-run/*.log`), `desktop-setup.sh`, `udev-nested.c`.
+- X server: `app_process … com.termux.x11.CmdEntryPoint :1` with `CLASSPATH` = Termux:X11 base.apk, runs in app UID; Termux:X11 Activity connects cross-UID (verified). Requires `com.termux.x11` installed + manifest `<queries>`.
+- PRoot: `scripts/fetch-proot.sh` pins Termux debs by SHA-256 → `app/src/main/jniLibs/arm64-v8a/lib{proot,proot-loader,talloc,android-shmem}.so` (gitignored, auto-fetched by build).
+- Gradle: AGP 8.9.2, compile/target 35, minSdk 30, JDK 17 in `.toolchain/` (`scripts/env.sh`). Terminal libs: JitPack `com.github.termux.termux-app:terminal-{view,emulator}:v0.118.3`. No own native code.
 
-Il failure `qmltyperegistrar` è vanilla KWin/KDecoration + Qt 6.11.2, non Anland. La build privata usa intenzionalmente `-DKWIN_BUILD_KCMS=OFF`: non riesaminare o compilare KCM.
+Do not reverse:
+- **KWin ≥ 6.8 cannot display here**: QPainter removed from X11-windowed/Wayland/virtual backends; needs DRM/dma-buf render device (`/dev/udmabuf` root-only) → SIGSEGV in `X11WindowedOutput`. Desktop = frozen Plasma 6.7.5 snapshot (kwin/plasma 6.7.5-1, qt6-base 6.11.2-3, 1085 pkgs, 2.3 GB) as sole repo `[archdroid-plasma]` (`SigLevel = Required DatabaseNever`); rolling repos saved in `/etc/pacman.conf.archdroid-orig`. Never `-Syu` against rolling repos. `repo-add -n -p` (cache holds duplicate versions).
+- adb-pushed files in `/sdcard/Android/data/<pkg>` are `2000:2000 0600`, unreadable by app → always stream via `run-as` into private storage.
+- targetSdk ≥ 29 ⇒ exec only from `nativeLibraryDir`; hence `useLegacyPackaging true`, `PROOT_LOADER`, lib*.so naming. `files/host-lib/libtalloc.so.2` symlink refreshed each start.
+- `XKB_CONFIG_ROOT` = rootfs `usr/share/xkeyboard-config-2` symlink resolved on host side. Empty `/etc/machine-id` regenerated.
+- Skip `boot/`, `usr/lib/firmware/`, `usr/lib/modules/`; provisioning removes `linux-aarch64`, `linux-firmware*`, `mkinitcpio*`.
+- pacman.conf: `DisableSandbox*` on, `CheckSpace` off. `--link2symlink`. Rootfs URL HTTP-only (`usesCleartextTraffic`), MD5-checked.
 
-## Checkpoint e patchset
+Verified on device (2026-12-16): rootfs install, desktop install from snapshot (~18 min, `ARCHDROID_DESKTOP_OK`), app open → Plasma full-screen (X root 1920x2732 portrait, scale 1), touch/click opens Kickoff, cold restart OK, `dev-cycle.sh` PASS (`screen=panel`); earlier: shell, pacman, DNS/HTTPS, APK update keeps rootfs.
+NOT verified: rotation (KWin size fixed at start → "Riavvia desktop"), apps (Konsole/Dolphin/Kate), offline rootfs archive, interrupted download, long background run, hardware keyboard.
+Known UX gaps: Termux:X11 default trackpad input mode; tiny UI at scale 1; software rendering ~1–2 FPS idle; snapshot not bundled.
 
-- Checkpoint corrente salvato in HEAD `b4e0971` (`docs: identify Anland EGL
-  dma-buf import gate`), dopo `62c27c8 build: reach Anland screen-info
-  handshake with Android consumer`. Il livello D è salvato: il probe ha
-  osservato `SCREEN_INFO 3000x1920 fmt=1` end-to-end e il KWin privato ha
-  superato `AnlandBackend::initialize()`. Il gate E resta architetturale:
-  `EGL_BAD_PARAMETER` (`0x300c`) e nessuna estensione EGL dma-buf annunciata
-  dal guest, quindi non è dimostrato alcun import/frame. Da questo checkpoint
-  i processi sperimentali sono fermi e il socket isolato è assente. Worktree
-  pulito; non fare push.
-- `0001`: no-DRM; non richiedere `/dev/dri`.
-- `0002`: InputMethod.
-- `0003`: primo port EGL 6.7.
-- `0004`: repaint/Pipe/clipboard `FileDescriptor`. Il range hunk era errato e GNU patch applicava solo repaint. Ora `git apply --no-index --check` + assert verificano repaint, endpoint Pipe e FileDescriptor.
-- `0005`: `AnlandOutput → BackendOutput`, `OutputModeline`, ownership `unref`, `testPresentation`/`present`. Nessun DPMS.
-- `0008`: corretto il range dell'hunk che rende opzionale il monitor udev; prima `git apply` lo rifiutava come patch corrotta.
-- `0010`: `Compositor::collectCrashInformation()` non dereferenzia `DrmDevice` nullo per i metadati PCI.
-- `0011`: l'import Android dma-buf fallito mantiene il render loop inibito; `doBeginFrame()` non dereferenzia un target mancante.
+## Track 2: Termux baseline
 
-Lo script audita l'unico reject upstream atteso (`InputMethod`), abortisce
-su altri reject e non trasferisce tree parziali al device. Verifica e applica
-0001–0010 con `git apply --check`; 0011 usa
-`--unidiff-zero` solo per un inserimento ancorato alla riga 193 del sorgente
-congelato, verificata prima e dopo. Il tarball KWin è controllato con SHA-256.
-Il comando `ANLAND_KWIN_SOURCE=/tmp/archdroid-kwin-anland-source
-ARCHDROID_KWIN_PREPARE_ONLY=1 ./scripts/build-kwin-android.sh` termina con
-`Prepared ...` e tutte le assert sorgente passano (2026-10-22).
+- Tablet-side controllers: `tablet/arch-runtime` (`arch-start|stop|status|doctor`), `tablet/arch-gui-runtime`, `tablet/arch-wayland`, `tablet/arch-plasma`, `tablet/plasma-session`.
+- Host scripts: `scripts/arch-*.sh`, `display-*.sh`, `plasma-*.sh`, `wayland-*.sh`, `gpu-doctor.sh`, `doctor.sh`; helper `scripts/termux-shell.sh` (`termux_sh`, `arch_exec`).
+- Rootfs: `/data/data/com.termux/files/home/arch-rootfs`. Docs: `docs/milestone-*.md`, `docs/plasma-progress.md`, `docs/tablet-local-start.md`.
+- Never modify guest `/usr`, system KWin or baseline launchers; never start Plasma on the experimental backend.
 
-## Milestone corrente
+## Track 3: Anland KWin 6.7.5 port
 
-**Milestone 9.2 — runtime KWin Anland/API 6.7.5.** Il tree patched è riproducibile con:
+Goal: private KWin in `/root/.local/archdroid-kwin/` (guest) with Anland backend: glibc KWin ↔ Bionic daemon ↔ Android Activity via Unix socket, SCM_RIGHTS, dma-buf, fences.
+Docs: `docs/kwin-android-port.md`, `docs/anland-buffer-import-decision.md`, `docs/gpu-presentation-architecture.md`.
 
-```sh
-ANLAND_KWIN_SOURCE=/tmp/archdroid-kwin-anland-source \
-ARCHDROID_KWIN_PREPARE_ONLY=1 ./scripts/build-kwin-android.sh
-```
+- Frozen inputs: KWin 6.7.5 tarball SHA-256 `6baa910b732d93c48c90f9c1cc685cc93d0b8de0cdf138c24192c045bc3a48e2`; Anland KWin `beea4c3d22f08100b1b3acda1bd502e87bb1a347`; Anland Termux consumer `b8568c1a5e0f1de46db288b3e05a2aba26c6f8c8` (`com.anland.termux`); guest Qt 6.11.2.
+- Patches `patches/kwin-6.7.5-anland/0001–0012`; applied atomically with asserts by `scripts/build-kwin-android.sh`
+  (`ANLAND_KWIN_SOURCE=/tmp/archdroid-kwin-anland-source ARCHDROID_KWIN_PREPARE_ONLY=1` = prepare only). Abort on any unexpected reject; no partial apply.
+  0001 no-DRM · 0002 InputMethod · 0003 EGL port · 0004 repaint/Pipe/FileDescriptor · 0005 BackendOutput · 0008/0009 optional udev monitor · 0010 null DrmDevice in crash info · 0011 failed dma-buf import keeps render loop inhibited · 0012 QPainter CPU fallback (mmap dma-buf, `DMA_BUF_IOCTL_SYNC` RW per frame).
+- Build uses `-DKWIN_BUILD_KCMS=OFF` on purpose (vanilla `qmltyperegistrar` failure with Qt 6.11.2). Do not build KCMs.
+- Scripts: `build-anland-{bridge,consumer}.sh`, `anland-bridge-{start,stop,doctor}.sh`, `anland-consumer-start.sh`, `anland-{protocol,buffer,vulkan-import}-probe.{c,sh}`, `install-kwin-android-runtime.sh`, `kwin-android-doctor.sh`; `diagnostics/anland-egl-import.gdb`.
 
-Gli object Anland/EGL e la libreria KWin privata compilano. `RenderDevice`
-possiede `DrmDevice`+`EglDisplay` e accetta un device nullo; `0010` ha chiuso
-un dereference DRM residuo nel solo reporting GPU. Non creare stub/fake DRM.
-Se il rendering richiede davvero DRM, fermarsi come stop condition architetturale.
+State (levels A–I; **D verified**, E–I not):
+- D: `SCREEN_INFO 3000x1920 fmt=1` Android → daemon → KWin; KWin passes `AnlandBackend::initialize()`.
+- EGL path blocked: `eglCreateImage` → `EGL_BAD_PARAMETER`; guest EGL (system Mesa and private Zink/Turnip) advertises no `EGL_EXT_image_dma_buf_import`. Architectural stop for EGL; llvmpipe SIGILLs (SVE JIT).
+- Buffers are real QCOM dma-bufs (4 FDs, 23101440 B, stride 12032, ABGR8888, modifier 0); guest mmap + sync work; Turnip Vulkan import of the FD works (probe).
+- CPU path proven outside KWin: `ANLAND_BUFFER_PROBE_PRESENT=1 scripts/anland-buffer-probe.sh` shows gradient in Activity.
+- 0012 compiled, linked, installed privately; `KWIN_COMPOSE=Q` run connects as producer, then times out with black screen.
+- Next gate: run KWin persistently, check `/proc/<pid>/maps` for `/dmabuf:qcom,system` to prove mapping/frame lifecycle.
+- Experimental daemon/bridge/Activity were stopped on 2026-10-24 (not re-checked since).
 
-Il livello storico iniziale era **A**; lo stato corrente è nel checkpoint
-2026-10-22 qui sotto.
+Constraints: no fake/stub DRM; no Android root, SELinux permissive, kernel/bootloader patches, Qt/KDE/Mesa downgrades or protocol redesign. Guest runs as root only; no normal Linux user yet.
 
-## Checkpoint runtime 2026-10-10
+## Known issues
 
-Il runtime privato indipendente è verificato a livello **B** con commit
-`54338fb`: il RUNPATH di `kwin_wayland` e `libkwin` punta al prefix privato e
-il test con build tree rinominato passa. `0008`/`0009`, commit `f4aa949`,
-rendono il monitor libudev opzionale in PRoot senza simulare DRM. L'object
-`gpumanager.cpp.o` e la nuova `libkwin.so.6.7.5` sono stati compilati e
-reinstallati. KWin `--anland` con `ANLAND_NO_DRM_DEVICE=1` non crasha più in
-GpuManager e il daemon Bionic registra `producer connected`: livello **C**.
-Il prossimo gate è la handshake consumer Android/`SCREEN_INFO`; nessun frame,
-buffer FD o Activity è ancora verificato. I processi sperimentali KWin/daemon
-sono stati fermati il 2026-10-10; la baseline non è stata toccata.
-
-## Checkpoint runtime 2026-10-22
-
-**Livello D verificato: `SCREEN_INFO` Android → daemon → KWin.** ADB vede
-`AFAGBB4C09003033`. `scripts/build-anland-consumer.sh` compila la variante
-Android `compatibleDebug` di Anland Termux al commit congelato
-`b8568c1a5e0f1de46db288b3e05a2aba26c6f8c8` con AGP 9.2.1, Gradle
-9.8.1, SDK 36 e NDK 29; APK SHA-256
-`acd105fb0f56fdc02eafa1203efbdb93a118df3a6fc93727e70b11edab0126f7`.
-Installata come `com.anland.termux`; `scripts/anland-consumer-start.sh` avvia
-il ponte Binder compatible sotto Termux e l'Activity. Il daemon separato
-registra `consumer connected, 5 fds` e `screen info 3000x1920 fmt=1`.
-`./scripts/anland-protocol-probe.sh` riporta
-`ANLAND_PRODUCER_HANDSHAKE=OK width=3000 height=1920 format=1 refresh=120000`.
-KWin privato supera `AnlandBackend::initialize()` (richiede schermo non nullo)
-e arriva a `Compositor::attemptOpenGLCompositing()`: prova distinta del
-passaggio di `SCREEN_INFO` fino a KWin. Il daemon registra anche
-`fds delivered to producer`, ma **non** è ancora provato l'import dma-buf,
-un frame o la presentation: non dichiarare E.
-
-Con il consumer collegato, il primo crash KWin era il dereference del
-`DrmDevice` nullo in `collectCrashInformation` (GDB). `0010` è compilato,
-linkato e installato nel prefix privato. Il renderer llvmpipe successivo dà
-SIGILL su `index z3.s` (JIT SVE); `GALLIUM_DRIVER=softpipe` e la Mesa privata
-Zink/Turnip arrivavano a SIGSEGV in `RenderTarget::transformedSize()` dopo
-che `importBuffers()` veniva ignorato. `0011` è compilato, linkato, installato:
-entrambi i test softpipe/Zink durano 20 s e terminano con `timeout` 124,
-senza quel SIGSEGV. Ciò dimostra la gestione del fallimento, non un frame.
-
-Diagnosi successiva: GDB su `EglDisplay::importDmaBufAsImage()` con
-`diagnostics/anland-egl-import.gdb` ha misurato `eglGetError()=0x300c`
-(`EGL_BAD_PARAMETER`). Input: un piano, 3000x1920, ABGR8888
-`0x34324241`, modifier 0, fd 41, offset 0, pitch 12032. `eglinfo` non
-annuncia `EGL_EXT_image_dma_buf_import` né `_modifiers` sul display
-surfaceless Mesa di sistema o su quello privato Zink/Turnip; neanche il
-device display software di sistema li annuncia. Il target
-`EGL_LINUX_DMA_BUF_EXT` richiede quell'estensione (specifica Khronos).
-Questo è uno **stop condition architetturale del percorso EGL corrente**:
-nessun import EGLImage supportato è dimostrato, non è prova che DRM sia
-universalmente obbligatorio. Non fingere un device DRM né dichiarare E.
-
-L'ultimo test consumer/probe è passato. L'Activity, il ponte compatible e il
-daemon sperimentali sono stati fermati il 2026-10-22; il socket isolato è
-stato rimosso dallo script di stop. L'APK installato e il KWin nel prefix
-privato restano disponibili. La baseline Plasma/Termux:X11 non è stata
-modificata né avviata su Anland.
-
-## Prossimo prompt/milestone
-
-Ripresa dal livello **D** solo dopo una scelta architetturale fondata:
-identificare un reale import EGL/Vulkan utilizzabile dal guest senza DRM
-finto e senza mescolare glibc/Bionic, oppure rivalutare esplicitamente il
-bridge. Il gate **E** richiede un import valido e un frame completato
-osservabile, non la sola consegna dei cinque FD. Avviare daemon, ponte e
-Activity separatamente; usare solo KWin e Mesa privati.
-
-## Ultimo prompt ricevuto (verbatim)
-
-> credo che l ultima volta stessi compilando delle cose, ti avevo deto tipo stoppa C. Riprendi il lavoro
+- **Host NVMe read errors** (2026-12-16, kernel: `critical medium error, dev nvme0n1, sector 1813893888`): `artifacts/rootfs/ArchLinuxARM-aarch64-latest.tar.gz` is unreadable (EIO). Operator informed; file left in place.
+- Old diagnostic app `it.archdroid.diagnostics` still installed on tablet (obsolete; operator may `adb uninstall` it).
+- `docs/dev-cycle-proof.md` is historical (old package name).
+- Tablet logcat: `persist.log.tag=S`; scripts set `log.tag.ArchDroid=I` temporarily.

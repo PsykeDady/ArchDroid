@@ -2,4 +2,5 @@
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 cd "$ARCHDROID_ROOT"
+./scripts/fetch-proot.sh
 exec ./gradlew --console=plain :app:assembleDebug "$@"

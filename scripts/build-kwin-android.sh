@@ -19,6 +19,7 @@ GPU_MANAGER_PATCH="$ROOT/patches/kwin-6.7.5-anland/0008-gpumanager-no-udev-monit
 GPU_MANAGER_NOTIFIER_PATCH="$ROOT/patches/kwin-6.7.5-anland/0009-gpumanager-optional-notifier-6.7.5.patch"
 COMPOSITOR_NULL_DRM_PATCH="$ROOT/patches/kwin-6.7.5-anland/0010-compositor-null-drm-gpu-info-6.7.5.patch"
 BUFFER_IMPORT_GUARD_PATCH="$ROOT/patches/kwin-6.7.5-anland/0011-anland-failed-buffer-import-6.7.5.patch"
+QPAINTER_CPU_FALLBACK_PATCH="$ROOT/patches/kwin-6.7.5-anland/0012-anland-qpainter-cpu-fallback-6.7.5.patch"
 PREFIX=/root/.local/archdroid-kwin
 
 apply_port_patch() {
@@ -134,6 +135,10 @@ if ! rg -U -F --quiet $'m_currentIndex = get_selected_idx(m_display);\n    if (m
   echo 'PATCH_INTEGRITY_FAILURE: Android render target guard is not adjacent to the selected index' >&2
   exit 1
 fi
+apply_strict_port_patch "$QPAINTER_CPU_FALLBACK_PATCH"
+require_final_source 'anland_qpainter_backend.cpp' src/backends/anland/CMakeLists.txt
+require_final_source 'createQPainterBackend() override;' src/backends/anland/anland_backend.h
+require_final_source 'DMA_BUF_IOCTL_SYNC' src/backends/anland/anland_qpainter_backend.cpp
 echo "Prepared $WORK with the private no-DRM port."
 if [[ ${ARCHDROID_KWIN_PREPARE_ONLY:-0} == 1 ]]; then
   exit 0

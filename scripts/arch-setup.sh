@@ -28,7 +28,7 @@ curl -fL --retry 3 -C - -o "$ROOTFS_FILE" "$ROOTFS_URL"
 adb push "$ROOTFS_FILE" /data/local/tmp/ArchLinuxARM-aarch64-latest.tar.gz >/dev/null
 termux_sh 'set -e; mkdir files/home/arch-rootfs; files/usr/bin/tar --no-same-owner --no-same-permissions -xzf /data/local/tmp/ArchLinuxARM-aarch64-latest.tar.gz -C files/home/arch-rootfs'
 adb shell rm -f /data/local/tmp/ArchLinuxARM-aarch64-latest.tar.gz
-termux_sh 'rm -f files/home/arch-rootfs/etc/resolv.conf; printf "nameserver 192.168.1.1\n" > files/home/arch-rootfs/etc/resolv.conf; sed -i "s/^#DisableSandboxFilesystem/DisableSandboxFilesystem/; s/^#DisableSandboxSyscalls/DisableSandboxSyscalls/" files/home/arch-rootfs/etc/pacman.conf; mkdir -p files/home/arch-rootfs/etc/pacman.d/gnupg; chmod 700 files/home/arch-rootfs/etc/pacman.d/gnupg'
+termux_sh 'rm -f files/home/arch-rootfs/etc/resolv.conf; printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > files/home/arch-rootfs/etc/resolv.conf; sed -i "s/^#DisableSandboxFilesystem/DisableSandboxFilesystem/; s/^#DisableSandboxSyscalls/DisableSandboxSyscalls/" files/home/arch-rootfs/etc/pacman.conf; mkdir -p files/home/arch-rootfs/etc/pacman.d/gnupg; chmod 700 files/home/arch-rootfs/etc/pacman.d/gnupg'
 arch_exec 'set -e; pacman-key --init; pacman-key --populate archlinuxarm; pacman -Dk'
 {
     printf 'url=%s\nretrieved=%s\n' "$ROOTFS_URL" "$(date -u +%FT%TZ)"

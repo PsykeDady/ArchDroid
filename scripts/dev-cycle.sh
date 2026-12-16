@@ -31,14 +31,14 @@ for attempt in {1..20}; do
     if grep -F "READY run=$run_id " "$output/logcat.txt"; then ready=1; break; fi
     sleep 1
 done
-adb shell dumpsys package it.archdroid.diagnostics > "$output/package.txt"
-adb shell run-as it.archdroid.diagnostics cat files/logs/android.log > "$output/android.log"
+adb shell dumpsys package it.archdroid.app > "$output/package.txt"
+adb shell run-as it.archdroid.app cat files/logs/android.log > "$output/android.log"
 for attempt in {1..5}; do
     adb exec-out screencap -p > "$output/screen.png"
     if python3 -c 'import pathlib,sys; sys.exit(not pathlib.Path(sys.argv[1]).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))' "$output/screen.png"; then break; fi
     sleep 1
 done
 if [[ "$ready" != 1 ]]; then echo "FAIL: no READY for $run_id"; exit 1; fi
-adb shell pidof it.archdroid.diagnostics > "$output/pid.txt"
+adb shell pidof it.archdroid.app > "$output/pid.txt"
 python3 scripts/verify-cycle.py "$output" "$run_id"
 printf 'PASS run=%s evidence=%s\n' "$run_id" "$output"

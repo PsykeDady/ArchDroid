@@ -2,13 +2,16 @@
 set -euo pipefail
 source "$(dirname "$0")/device.sh"
 "$JAVA_HOME/bin/java" -version
-for item in platforms/android-35/android.jar build-tools/35.0.0/aapt2 ndk/27.0.12077973/ndk-build cmake/3.22.1/bin/cmake; do
+for item in platforms/android-35/android.jar build-tools/35.0.0/aapt2; do
     test -f "$ANDROID_HOME/$item" || { echo "MISSING $item" >&2; exit 1; }
     echo "OK $item"
 done
-"$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version
 adb version
 adb devices -l
+
+echo
+echo '== ArchDroid APK (it.archdroid.app) =='
+"$(cd "$(dirname "$0")" && pwd)/app-doctor.sh" || echo 'ArchDroid APK: NOT INSTALLED or guest not provisioned'
 
 if adb shell pm path com.termux >/dev/null 2>&1; then
     echo

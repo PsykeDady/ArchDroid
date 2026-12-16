@@ -1,6 +1,13 @@
 # ArchDroid
 
-APK diagnostico minimale per HONOR ROD2-W09 / Android 16, senza root. Verifica il percorso Android Java → JNI → libreria NDK ARM64; non avvia ancora Linux o KDE.
+Arch Linux ARM64 su tablet Android senza root (HONOR ROD2-W09 / Android 16).
+
+**APK autonomo `it.archdroid.app`**: installa il rootfs ufficiale Arch Linux ARM
+tramite PRoot e KDE Plasma 6.7.5 (snapshot di pacchetti congelato); aprendo
+l'app si vede il desktop Plasma, mostrato tramite l'app Termux:X11. Include anche
+un terminale integrato. Termux non serve a runtime.
+Compilazione, uso, architettura e limiti: [docs/apk-launcher.md](docs/apk-launcher.md).
+Il percorso storico Termux + Termux:X11 è descritto più sotto.
 
 ## Toolchain locale
 
@@ -14,7 +21,7 @@ Prerequisiti host Linux x86_64: `python3`, `curl`, `tar`, `unzip`, `adb` (su Arc
 
 Il setup presenta le licenze Android; `--accept-licenses` consente il setup non interattivo quando la loro accettazione è già autorizzata. Le versioni e i checksum di download sono in `toolchain.lock.json`. JDK e SDK/NDK vengono installati in `.toolchain/`, senza cambiare Java o SDK di sistema. Il Gradle wrapper verifica il checksum della distribuzione.
 
-Componenti: JDK 17, Gradle 8.11.1, AGP 8.9.2, Android SDK/build-tools 35, NDK 27.0.12077973, CMake 3.22.1. Compile/target API 35 è una scelta intenzionale per questa milestone, eseguita su Android API 36. I binari nativi sono ARM64. `scripts/env.sh` imposta le variabili necessarie agli script; un'eventuale IDE deve usare lo stesso JDK/SDK.
+Componenti: JDK 17, Gradle 8.11.1, AGP 8.9.2, Android SDK/build-tools 35. Compile/target API 35, eseguita su Android API 36. L'app non compila più codice nativo proprio (NDK/CMake servono solo agli script Anland); i binari PRoot ARM64 sono scaricati da `scripts/fetch-proot.sh`. `scripts/env.sh` imposta le variabili necessarie agli script; un'eventuale IDE deve usare lo stesso JDK/SDK.
 
 Il primo build richiede rete per le dipendenze Google/Maven/Gradle. Nella sandbox dell'agente, Gradle richiede accesso ai socket locali e ADB richiede USB: eseguire il ciclo con i permessi host concessi. Non serve root sul tablet.
 
@@ -22,13 +29,13 @@ AGP ha inoltre installato SDK platform-tools 37.0.1. Questo pacchetto segue il c
 
 ## Ciclo di sviluppo
 
-`dev-cycle.sh` compila, conserva l'APK, aggiorna l'app con `adb install -r`, arresta solo la precedente istanza dell'app diagnostica, avvia una nuova istanza con run ID univoco e controlla il log `READY`. Raccoglie logcat, diagnostica interna tramite `run-as`, stato pacchetto, PID e screenshot in `artifacts/<run-id>/`. Non cancella logcat o dati dell'app.
+`dev-cycle.sh` compila, conserva l'APK, aggiorna l'app con `adb install -r`, arresta la precedente istanza dell'app (**inclusa la shell Arch in corso**), avvia una nuova istanza con run ID univoco e controlla il log `READY`. Raccoglie logcat, diagnostica interna tramite `run-as`, stato pacchetto, PID e screenshot in `artifacts/<run-id>/`. Non cancella logcat o dati dell'app.
 
 Con più dispositivi, impostare `ANDROID_SERIAL`. Le operazioni singole sono disponibili con `build.sh`, `install.sh`, `run.sh` e `logs.sh`.
 
 Su questo HONOR `persist.log.tag=S` sopprime i messaggi informativi. Il ciclo imposta temporaneamente `log.tag.ArchDroid=I` e ripristina il valore precedente con un trap; non modifica il filtro globale. `run.sh` risveglia il display e chiede ad Android di chiudere il keyguard: non supera un eventuale PIN. L'app mantiene acceso lo schermo solo mentre è in primo piano. `READY` prova l'inizializzazione, non che il keyguard sia assente; lo screenshot va interpretato di conseguenza.
 
-L'APK debug usa la chiave debug generata dalla toolchain: conservarla per futuri aggiornamenti con la stessa firma; non è una chiave di produzione. Nessun permesso runtime o rete è richiesto dall'app. I log distinguono il funzionamento JNI dai componenti Linux non ancora avviati.
+L'APK debug usa la chiave debug generata dalla toolchain: conservarla per futuri aggiornamenti con la stessa firma; non è una chiave di produzione. L'app usa rete (download rootfs e guest), notifiche e un foreground service.
 
 La modifica dimostrativa e le evidenze dei due cicli sono documentate in `docs/dev-cycle-proof.md`.
 
@@ -42,7 +49,7 @@ Avvio locale verificato anche manualmente senza cavo: aprire Termux e digitare
 `arch-start`. PC, ADB e Codex non servono per aprire la shell Arch.
 Comandi locali e prova senza USB sono descritti in [Avvio locale](docs/tablet-local-start.md).
 
-La cattura schermo è diagnostica opzionale: `screenshot-status.txt` distingue CAPTURED da UNAVAILABLE. Un PASS del ciclo certifica build/installazione/esecuzione/log/JNI, non il contenuto visivo del display.
+La cattura schermo è diagnostica opzionale: `screenshot-status.txt` distingue CAPTURED da UNAVAILABLE. Un PASS del ciclo certifica build/installazione/esecuzione/log, non il contenuto visivo del display.
 
 La [diagnostica GPU della Milestone 5](docs/milestone-5-gpu.md) si esegue con
 `./scripts/gpu-doctor.sh`: distingue OpenGL/EGL del guest da Vulkan Android.

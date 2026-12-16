@@ -232,3 +232,49 @@ a fake DRM node, change `/usr`, load Bionic into KWin, or claim level E.
 The next architectural step is to identify a real EGL/Vulkan import path that
 can accept this Android buffer under the existing IPC boundary, or explicitly
 reassess the bridge design before further rendering patches.
+
+## Buffer contract measured on device (2026-10-23)
+
+`scripts/anland-buffer-probe.sh` is a read-only Arch/glibc producer that uses
+the same control/data protocol as KWin: it receives the five control FDs,
+waits for `DATA_MSG_BUFS_READY`, receives the four buffer FDs via `SCM_RIGHTS`,
+then inspects them without signaling a frame. It measured the following
+contract on `AFAGBB4C09003033`:
+
+| Boundary | Verified value | Status |
+| --- | --- | --- |
+| Android allocation | `ANativeWindowBuffer::handle->data[0]`; four distinct slots | verified by app log and `/proc` |
+| Native FD | `/dmabuf:qcom,system`; `exp_name=qcom,system` | verified via `run-as com.anland.termux` `/proc/<app-pid>/fd{,info}` |
+| IPC | consumer duplicates each FD; `DATA_MSG_BUFS_READY` carries four FDs, followed by four packed `buf_info` records | verified by source and guest probe |
+| Metadata sent | width 3000, height 1920, protocol format 1, stride 12032, offset 0, modifier 0 | verified by guest probe |
+| Size | 23,101,440 bytes each = `12032 * 1920` | verified by guest `fstat` |
+| Guest access | `DMA_BUF_IOCTL_SYNC(READ)` and `mmap(MAP_SHARED, PROT_READ)` both succeed | verified by guest probe |
+| EGL import | `eglCreateImageKHR(EGL_LINUX_DMA_BUF_EXT)` fails `EGL_BAD_PARAMETER` on the current surfaceless Mesa displays | verified earlier |
+
+The FD is therefore a real QCOM dma-buf rather than `memfd`, ashmem or an
+opaque Binder handle. The consumer currently infers `RGBA_8888`/`ABGR8888` and
+modifier zero from a private `ANativeWindowBuffer` layout; those fields are not
+queried from gralloc and must remain classified as **deduced**, not a complete
+native-buffer contract. The successful guest mapping makes an explicit CPU
+presentation bridge a viable prototype candidate, but it must use writable
+mapping plus producer/consumer synchronization and must not be described as
+zero-copy EGL rendering.
+
+The same FD also imports successfully through the private Turnip/KGSL Vulkan
+driver. `scripts/anland-vulkan-import-probe.sh` reports all of
+`VK_CREATE_DRM_IMAGE`, `VK_IMPORT_DMA_BUF_MEMORY`, and
+`VK_BIND_IMPORTED_IMAGE` as `VK_SUCCESS`, using the exact first Android FD and
+the supplied 3000x1920/RGBA/12032/offset-0/modifier-0 attributes. This proves
+that the earlier error is specific to the selected EGL implementation, not an
+invalid dma-buf. It does not by itself make KWin's OpenGL scene Vulkan-capable.
+
+As an end-to-end presentation control, the opt-in
+`ANLAND_BUFFER_PROBE_PRESENT=1 scripts/anland-buffer-probe.sh` wrote a CPU
+gradient into selected buffer 0 after `DMA_BUF_IOCTL_SYNC(START|RW)`, ended the
+sync, wrote the selection memfd/eventfd and sent the ordinary render-done byte.
+Android queued it and the ADB screenshot
+`artifacts/anland-cpu-present/20261023-linux-cpu-gradient.png` visibly contains
+the gradient. It is a Linux-side bridge proof, not level H: KWin did not render
+that pattern. The implementation direction is a KWin QPainter layer over the
+same mapped buffers; details and FD/synchronization ownership are in
+`docs/anland-buffer-import-decision.md`.
