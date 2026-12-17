@@ -1,0 +1,74 @@
+#!/bin/bash
+# ArchDroid: build the guest-side native helpers from the sources shipped in the APK
+# (copied to /usr/local/lib/archdroid on every start). Rebuilds only what changed.
+#   archdroid-display  host compositor between kwin_wayland and the Android app
+#   udmabuf-shim.so    userspace /dev/udmabuf for KWin's software render device
+#   udev-nested.so     udev monitor fallback for PRoot
+#   kwin-hooks.so      glFinish before commits, Plasma display-settings scale -> host
+#   archdroid-upower   org.freedesktop.UPower on the private system bus (Android battery)
+set -euo pipefail
+lib=/usr/local/lib/archdroid
+build=$lib/build
+mkdir -p "$build"
+protocols=/usr/share/wayland-protocols
+
+# $1 output, $2 stamp source list, rest: command
+changed() {
+    local out=$1 stamp=$build/$(basename "$1").sum
+    shift
+    local sum
+    sum=$(cat "$@" | sha256sum | cut -d' ' -f1)
+    [[ -e $out && -f $stamp && $(<"$stamp") == "$sum" ]] && return 1
+    echo "$sum" >"$stamp.new"
+    return 0
+}
+commit() { mv "$build/$(basename "$1").sum.new" "$build/$(basename "$1").sum"; }
+
+if changed "$lib/udev-nested.so" "$lib/udev-nested.c"; then
+    gcc -shared -fPIC -O2 -o "$lib/udev-nested.so" "$lib/udev-nested.c" -ldl
+    commit "$lib/udev-nested.so"
+    echo "built udev-nested.so"
+fi
+if changed "$lib/udmabuf-shim.so" "$lib/udmabuf-shim.c"; then
+    gcc -shared -fPIC -O2 -Wall -o "$lib/udmabuf-shim.so" "$lib/udmabuf-shim.c" -ldl
+    commit "$lib/udmabuf-shim.so"
+    echo "built udmabuf-shim.so"
+fi
+if changed "$lib/kwin-hooks.so" "$lib/kwin-hooks.c"; then
+    gcc -shared -fPIC -O2 -Wall -o "$lib/kwin-hooks.so" "$lib/kwin-hooks.c" -ldl
+    commit "$lib/kwin-hooks.so"
+    echo "built kwin-hooks.so"
+fi
+if changed "$lib/archdroid-upower" "$lib/archdroid-upower.c"; then
+    # no pkg-config in the guest: glib's fixed include paths
+    gcc -O2 -Wall -Wno-unused-parameter -I/usr/include/glib-2.0 -I/usr/lib/glib-2.0/include \
+        -o "$lib/archdroid-upower.new" "$lib/archdroid-upower.c" -lgio-2.0 -lgobject-2.0 -lglib-2.0 -lm
+    mv "$lib/archdroid-upower.new" "$lib/archdroid-upower"
+    commit "$lib/archdroid-upower"
+    echo "built archdroid-upower"
+fi
+
+xml=(
+    "$protocols/stable/xdg-shell/xdg-shell.xml"
+    "$protocols/stable/viewporter/viewporter.xml"
+    "$protocols/stable/presentation-time/presentation-time.xml"
+    "$protocols/stable/linux-dmabuf/linux-dmabuf-v1.xml"
+    "$protocols/staging/single-pixel-buffer/single-pixel-buffer-v1.xml"
+    "$protocols/staging/fractional-scale/fractional-scale-v1.xml"
+    "$protocols/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml"
+)
+if changed "$lib/archdroid-display" "$lib/archdroid-display.c" "${xml[@]}"; then
+    sources=("$lib/archdroid-display.c")
+    for file in "${xml[@]}"; do
+        name=$(basename "$file" .xml)
+        wayland-scanner server-header "$file" "$build/$name-protocol.h"
+        wayland-scanner private-code "$file" "$build/$name-protocol.c"
+        sources+=("$build/$name-protocol.c")
+    done
+    gcc -O2 -Wall -I"$build" -o "$lib/archdroid-display.new" "${sources[@]}" \
+        -lwayland-server -lxkbcommon -lm
+    mv "$lib/archdroid-display.new" "$lib/archdroid-display"
+    commit "$lib/archdroid-display"
+    echo "built archdroid-display"
+fi
+echo ARCHDROID_NATIVE_OK

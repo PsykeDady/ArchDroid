@@ -41,7 +41,7 @@ final class Diagnostics {
             out.append(guest);
         } else line(out, "Linux runtime", "NOT STARTED");
         line(out, "Desktop packages", runtime.desktopInstalled() ? "OK" : "NOT INSTALLED");
-        line(out, "Display bridge", service.x11Apk() == null ? "ERROR Termux:X11 missing" : service.displayReady() ? "OK  X11 :1 via Termux:X11" : "NOT STARTED");
+        line(out, "Display bridge", service.displayReady() ? "OK  archdroid-display socket" : "NOT STARTED");
         line(out, "KWin/Plasma", service.desktop() + " " + service.desktopMessage());
         line(out, "Renderer", "QPainter software (no GPU acceleration)");
         line(out, "Audio", "NOT PROVIDED");

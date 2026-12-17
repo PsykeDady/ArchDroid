@@ -27,7 +27,11 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
+import android.text.InputType;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
@@ -44,8 +48,11 @@ import java.util.Locale;
 public final class MainActivity extends Activity implements ArchService.Ui, TerminalViewClient, TerminalSessionClient {
     private ArchService service;
     private String run;
-    private boolean autoInstall, readyLogged, wantTerminal, wantPanel, desktopOpened;
+    private boolean autoInstall, readyLogged, wantTerminal, wantPanel;
+    private DisplayView desktopView;
+    private TextView desktopStatus;
     private TextView panelStatus;
+    private RadioGroup loginUsers;
     private LinearLayout root;
     private TextView status, log;
     private ProgressBar progress;
@@ -80,6 +87,8 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         root.setBackgroundColor(Color.BLACK);
         // targetSdk 35 is edge-to-edge: keep content clear of bars, cutout and keyboard.
         root.setOnApplyWindowInsetsListener((view, insets) -> {
+            // The desktop is full screen and the soft keyboard overlaps it (no KWin resize).
+            if (desktopView != null) { view.setPadding(0, 0, 0, 0); return WindowInsets.CONSUMED; }
             Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
             view.setPadding(i.left, i.top, i.right, i.bottom);
             return WindowInsets.CONSUMED;
@@ -104,30 +113,187 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         if (service == null) return;
         if (!service.runtime().desktopInstalled() || service.state() == ArchService.State.INSTALLING) showInstaller();
         else if (wantTerminal) showTerminal();
-        else showPanel();
+        else if (wantPanel) showPanel();
+        else if (service.desktop() == ArchService.Desktop.STARTING || service.desktop() == ArchService.Desktop.RUNNING) showDesktop();
+        else showLogin();
+    }
+
+    /** Drops the current screen's views; each show* method builds its own. */
+    private void clearScreen() {
+        root.removeAllViews();
+        terminal = null;
+        status = null;
+        panelStatus = null;
+        loginUsers = null;
+        desktopStatus = null;
+        if (desktopView != null) {
+            desktopView = null;
+            getWindow().getInsetsController().show(WindowInsets.Type.systemBars());
+        }
+        root.requestApplyInsets();
+    }
+
+    // ---- desktop ------------------------------------------------------------
+
+    private void showDesktop() {
+        if (desktopView != null) { desktopChanged(); return; }
+        clearScreen();
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        desktopView = new DisplayView(this, service.displaySocket(), new DisplayView.Listener() {
+            @Override public void firstFrame() { if (desktopStatus != null) desktopStatus.setVisibility(View.GONE); }
+            @Override public void scaleChanged(String scale) { if (service != null) service.setScale(scale); }
+        });
+        frame.addView(desktopView, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        desktopStatus = new TextView(this);
+        desktopStatus.setTextSize(18);
+        desktopStatus.setTextColor(Color.LTGRAY);
+        desktopStatus.setGravity(Gravity.CENTER);
+        frame.addView(desktopStatus, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        android.view.WindowInsetsController controller = getWindow().getInsetsController();
+        controller.hide(WindowInsets.Type.systemBars());
+        controller.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        root.requestApplyInsets();
+        desktopView.requestFocus();
+        ready("desktop");
+        desktopChanged();
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         // Launcher tap = go to the desktop; the notification opens the panel instead.
         wantPanel = intent.getBooleanExtra("panel", false);
-        desktopOpened = false;
         if (!wantPanel) wantTerminal = false;
         render();
     }
 
     @Override public void onBackPressed() {
         if (wantTerminal) { wantTerminal = false; wantPanel = true; terminal = null; render(); }
+        else if (desktopView != null) { wantPanel = true; render(); }
         else super.onBackPressed();
+    }
+
+    // ---- login (guest user for the desktop) ----------------------------------
+
+    /** Restarts with the user chosen at the last login; without one, the login screen asks. */
+    private void startDesktopIfChosen() {
+        if (service.user() != null) service.startDesktop();
+        render();
+    }
+
+    /** Shown whenever the desktop is not running: pick the guest user Plasma runs as. */
+    private void showLogin() {
+        clearScreen();
+        int pad = dp(20);
+        TextView title = new TextView(this);
+        title.setText("ArchDroid — Accesso");
+        title.setTextSize(24);
+        title.setTextColor(Color.WHITE);
+        title.setPadding(pad, pad, pad, dp(8));
+        root.addView(title);
+        java.util.List<String> users = service.runtime().users();
+        TextView hint = new TextView(this);
+        String text = "Scegli l'utente con cui avviare KDE Plasma.";
+        if (users.size() == 1) text += "\nNon c'è ancora un utente normale: creane uno (amministratore con sudo).";
+        if (service.desktop() == ArchService.Desktop.FAILED) text += "\n\nUltimo avvio fallito: " + service.desktopMessage();
+        hint.setText(text);
+        hint.setTextSize(16);
+        hint.setTextColor(Color.LTGRAY);
+        hint.setPadding(pad, 0, pad, dp(12));
+        root.addView(hint);
+        loginUsers = new RadioGroup(this);
+        loginUsers.setPadding(pad, 0, pad, dp(12));
+        String chosen = service.user();
+        if (chosen == null) chosen = users.size() > 1 ? users.get(1) : "root";
+        for (int i = 0; i < users.size(); i++) {
+            RadioButton option = new RadioButton(this);
+            option.setId(View.generateViewId());
+            option.setTag(users.get(i));
+            option.setText(users.get(i).equals("root") ? "root (amministratore di sistema, sconsigliato per il desktop)" : users.get(i));
+            option.setTextSize(18);
+            option.setTextColor(Color.WHITE);
+            loginUsers.addView(option);
+            if (users.get(i).equals(chosen)) loginUsers.check(option.getId());
+        }
+        root.addView(loginUsers);
+        LinearLayout.LayoutParams wrap = new LinearLayout.LayoutParams(dp(280), ViewGroup.LayoutParams.WRAP_CONTENT);
+        wrap.leftMargin = pad;
+        Button enter = new Button(this);
+        enter.setText("Entra");
+        enter.setAllCaps(false);
+        enter.setOnClickListener(view -> {
+            View checked = loginUsers.findViewById(loginUsers.getCheckedRadioButtonId());
+            if (checked == null) return;
+            service.setUser((String) checked.getTag());
+            wantPanel = false;
+            service.startDesktop();
+            render();
+        });
+        root.addView(enter, wrap);
+        Button create = new Button(this);
+        create.setText("Nuovo utente…");
+        create.setAllCaps(false);
+        create.setOnClickListener(view -> newUser());
+        root.addView(create, wrap);
+        Button panel = new Button(this);
+        panel.setText("Pannello di controllo");
+        panel.setAllCaps(false);
+        panel.setOnClickListener(view -> { wantPanel = true; render(); });
+        root.addView(panel, wrap);
+        ready("login");
+    }
+
+    private void newUser() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText name = new EditText(this), password = new EditText(this), again = new EditText(this);
+        name.setHint("nome utente (minuscolo, es. mario)");
+        name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        password.setHint("password (serve per sudo)");
+        again.setHint("ripeti la password");
+        for (EditText field : new EditText[] {password, again}) field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        TextView note = new TextView(this);
+        note.setText("L'utente è amministratore: sudo è già configurato e chiede questa password. "
+            + "Dopo 3 password errate sudo blocca l'utente per 10 minuti (anche con quella giusta).");
+        note.setPadding(0, dp(8), 0, 0);
+        form.addView(name); form.addView(password); form.addView(again); form.addView(note);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Nuovo utente amministratore").setView(form)
+            .setNegativeButton("Annulla", null).setPositiveButton("Crea", null).create();
+        dialog.setOnShowListener(shown -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String user = name.getText().toString().trim(), secret = password.getText().toString();
+            if (!ArchRuntime.validUserName(user)) { name.setError("minuscole, cifre, _ e -; deve iniziare con una lettera"); return; }
+            if (service.runtime().users().contains(user)) { name.setError("esiste già"); return; }
+            if (secret.isEmpty()) { password.setError("obbligatoria"); return; }
+            if (!secret.equals(again.getText().toString())) { again.setError("non coincide"); return; }
+            dialog.dismiss();
+            AlertDialog wait = new AlertDialog.Builder(this).setTitle("Creazione di " + user + "…").setCancelable(false).show();
+            new Thread(() -> {
+                StringBuilder output = new StringBuilder();
+                int code;
+                try {
+                    code = service.runtime().addUser(user, secret, line -> { output.append(line).append('\n'); Logs.write(this, "user", line); });
+                } catch (Exception e) {
+                    code = -1;
+                    output.append(e);
+                }
+                int result = code;
+                runOnUiThread(() -> {
+                    wait.dismiss();
+                    if (result == 0) { service.setUser(user); render(); }
+                    else new AlertDialog.Builder(this).setTitle("Creazione dell'utente fallita (exit " + result + ")")
+                        .setMessage(output.toString()).setPositiveButton("Chiudi", null).show();
+                });
+            }, "archdroid-useradd").start();
+        }));
+        dialog.show();
     }
 
     // ---- control panel / desktop ----------------------------------------
 
     private void showPanel() {
         if (panelStatus == null) {
-            root.removeAllViews();
-            terminal = null;
-            status = null;
+            clearScreen();
             int pad = dp(20);
             TextView title = new TextView(this);
             title.setText("ArchDroid — KDE Plasma su Arch Linux ARM");
@@ -140,17 +306,19 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             panelStatus.setTextColor(Color.LTGRAY);
             panelStatus.setPadding(pad, 0, pad, dp(12));
             root.addView(panelStatus);
-            String[] labels = {"Apri desktop", "Riavvia desktop", "Arresta desktop", "Scala desktop", "Terminale", "Stato del sistema", "Arresta tutto ed esci"};
+            String[] labels = {"Apri desktop", "Riavvia desktop", "Arresta desktop", "Cambia utente", "Scala desktop", "Audio e fotocamera", "Terminale", "Stato del sistema", "Arresta tutto ed esci"};
             for (String label : labels) {
                 Button button = new Button(this);
                 button.setText(label);
                 button.setAllCaps(false);
                 button.setOnClickListener(view -> {
                     switch (label) {
-                        case "Apri desktop": desktopOpened = false; wantPanel = false; service.startDesktop(); desktopChanged(); break;
-                        case "Riavvia desktop": service.stopDesktop(); desktopOpened = false; wantPanel = false; service.startDesktop(); break;
+                        case "Apri desktop": wantPanel = false; render(); break;
+                        case "Riavvia desktop": service.stopDesktop(); wantPanel = false; startDesktopIfChosen(); break;
+                        case "Cambia utente": service.stopDesktop(); wantPanel = false; render(); break;
                         case "Arresta desktop": wantPanel = true; service.stopDesktop(); break;
                         case "Scala desktop": chooseScale(); break;
+                        case "Audio e fotocamera": showMedia(); break;
                         case "Terminale": wantTerminal = true; render(); break;
                         case "Stato del sistema": showStatus(); break;
                         default: quit();
@@ -162,55 +330,57 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             }
             ready("panel");
         }
-        if (!wantPanel && service.desktop() == ArchService.Desktop.STOPPED) service.startDesktop();
         desktopChanged();
     }
 
-    /** Plasma has no display KCM here (no kscreen): the scale is chosen in the app. */
+    /** The nested KWin takes its scale from the app (fractional-scale of archdroid-display). */
     private void chooseScale() {
         String[] values = ArchService.SCALES;
-        int current = java.util.Arrays.asList(values).indexOf(service.scale());
+        String scale = service.scale();
+        int current = java.util.Arrays.asList(values).indexOf(scale);
         String[] labels = new String[values.length];
         for (int i = 0; i < values.length; i++) labels[i] = values[i].replace('.', ',') + "×";
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Scala del desktop (riavvia Plasma)")
+            .setTitle("Scala del desktop (ora " + scale.replace('.', ',') + "×)")
             .setSingleChoiceItems(labels, current, (dialog, which) -> {
                 dialog.dismiss();
-                service.setScale(values[which]);
-                service.stopDesktop(); desktopOpened = false; wantPanel = false; service.startDesktop();
+                String value = values[which];
+                service.setScale(value);
+                // Live through archdroid-display when Plasma runs; otherwise used at the next start.
+                new Thread(() -> {
+                    if (service.applyScaleLive(value)) return;
+                    runOnUiThread(() -> {
+                        if (service.desktop() == ArchService.Desktop.RUNNING) {
+                            service.stopDesktop(); wantPanel = false; startDesktopIfChosen();
+                        }
+                    });
+                }, "archdroid-scale").start();
             })
             .setNegativeButton("Annulla", null)
             .show();
     }
 
     @Override public void desktopChanged() {
-        if (service == null || panelStatus == null) return;
-        String text;
-        if (service.x11Apk() == null) text = "Manca l'app Termux:X11 (com.termux.x11), usata come schermo. Installarla da github.com/termux/termux-x11/releases e riaprire ArchDroid.";
-        else text = "Desktop: " + service.desktop() + " — " + service.desktopMessage();
-        panelStatus.setText(text);
-        if (!wantPanel && !desktopOpened && service.displayReady() && hasWindowFocus()) openDesktop();
-    }
-
-    @Override public void onWindowFocusChanged(boolean focused) {
-        super.onWindowFocusChanged(focused);
-        if (focused) desktopChanged();
-    }
-
-    private void openDesktop() {
-        desktopOpened = true;
-        try {
-            startActivity(new Intent().setClassName(ArchService.X11_PACKAGE, "com.termux.x11.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (Exception error) {
-            panelStatus.setText("Impossibile aprire Termux:X11: " + error);
+        if (service == null) return;
+        // Logout in Plasma (or a crash) ends the session: back to the login screen, which
+        // also shows the error of a failed start. The last frame would otherwise stay frozen.
+        if (desktopView != null && (service.desktop() == ArchService.Desktop.STOPPED || service.desktop() == ArchService.Desktop.FAILED)) {
+            render();
+            return;
+        }
+        String text = "Desktop: " + service.desktop() + " — " + service.desktopMessage();
+        if (panelStatus != null) panelStatus.setText(text);
+        if (desktopStatus != null) {
+            String hint = "\n\nIndietro: pannello di controllo · tocco con tre dita: tastiera";
+            if (service.desktop() == ArchService.Desktop.FAILED)
+                desktopStatus.setText("Errore del desktop: " + service.desktopMessage() + "\n\nPremi Indietro per il pannello (Riavvia desktop, Stato del sistema).");
+            else desktopStatus.setText("Avvio di KDE Plasma...\n" + service.desktopMessage() + hint);
         }
     }
 
     private void showInstaller() {
         if (status == null) {
-            root.removeAllViews();
-            terminal = null;
-            panelStatus = null;
+            clearScreen();
             int pad = dp(20);
             TextView title = new TextView(this);
             title.setText("ArchDroid — Arch Linux ARM su Android");
@@ -266,9 +436,8 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             progress.setProgress(0);
         } else {
             status.setText((service.runtime().installed() ? "Arch Linux è installato; manca il desktop KDE Plasma. "
-                : "Verranno installati Arch Linux ARM (download ~0,9 GB) e KDE Plasma 6.7.5. ")
-                + "Plasma richiede lo snapshot di pacchetti in Android/data/it.archdroid.app/files/plasma-repo. "
-                + "Spazio libero: " + free + " MiB. Si consiglia il Wi-Fi; richiede 15-25 minuti.");
+                : "Verranno installati Arch Linux ARM (download ~0,9 GB) e KDE Plasma dai repository ufficiali (~1 GB). ")
+                + "Spazio libero: " + free + " MiB (servono almeno 6 GB). Si consiglia il Wi-Fi; richiede 15-30 minuti.");
             progress.setIndeterminate(false);
             progress.setProgress(0);
         }
@@ -293,9 +462,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
                 .setPositiveButton("Chiudi", null).show();
             return;
         }
-        root.removeAllViews();
-        status = null;
-        panelStatus = null;
+        clearScreen();
         terminal = new TerminalView(this, null);
         terminal.setTerminalViewClient(this);
         terminal.setTextSize(textSize);
@@ -434,6 +601,82 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             .setCancelable(false)
             .setPositiveButton("Riavvia", (dialog, which) -> restartSession())
             .setNegativeButton("Esci", (dialog, which) -> quit()).show();
+    }
+
+    // ---- audio and camera permissions (guided) ----------------------------------------
+
+    private static final int REQUEST_MICROPHONE = 2;
+    private AlertDialog mediaDialog;
+    private boolean microphoneRefused;
+
+    /** Explains what each Android permission gives the guest, with a button that asks for it. */
+    private void showMedia() {
+        if (mediaDialog != null) mediaDialog.dismiss();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(8), dp(24), 0);
+        section(box, "Audio in uscita", "Attivo, senza permessi: il suono di Linux esce dal tablet "
+            + "(in Plasma è il dispositivo «Android»).");
+        boolean permitted = service.microphonePermitted();
+        section(box, "Microfono", "Linux non può usare direttamente il microfono: lo registra ArchDroid e lo passa "
+            + "a Plasma come «Microfono Android». Serve il permesso Android «Microfono». Mentre è acceso, "
+            + "Android mostra l'indicatore del microfono.");
+        Button action = new Button(this);
+        action.setAllCaps(false);
+        if (!permitted && microphoneRefused) {
+            action.setText("Apri le impostazioni di ArchDroid");
+            action.setOnClickListener(v -> startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package", getPackageName(), null))));
+            note(box, "Il permesso è stato negato: abilitalo da Impostazioni → Autorizzazioni → Microfono.");
+        } else if (!permitted) {
+            action.setText("Abilita permesso per il microfono");
+            action.setOnClickListener(v -> requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQUEST_MICROPHONE));
+        } else {
+            boolean on = service.microphone();
+            note(box, "Permesso concesso. Microfono per Linux: " + (on ? "ACCESO" : "spento") + ".");
+            action.setText(on ? "Spegni il microfono per Linux" : "Accendi il microfono per Linux");
+            action.setOnClickListener(v -> { service.setMicrophone(!on); showMedia(); });
+        }
+        box.addView(action);
+        section(box, "Fotocamera", "In sviluppo: arriverà allo stesso modo (permesso Android «Fotocamera», "
+            + "immagini passate a Linux come webcam).");
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        mediaDialog = new AlertDialog.Builder(this).setTitle("Audio e fotocamera").setView(scroll)
+            .setPositiveButton("Chiudi", null).show();
+    }
+
+    private void section(LinearLayout box, String title, String text) {
+        TextView head = new TextView(this);
+        head.setText(title);
+        head.setTextSize(18);
+        head.setTypeface(Typeface.DEFAULT_BOLD);
+        head.setPadding(0, dp(12), 0, dp(4));
+        box.addView(head);
+        note(box, text);
+    }
+
+    private void note(LinearLayout box, String text) {
+        TextView body = new TextView(this);
+        body.setText(text);
+        body.setTextSize(15);
+        box.addView(body);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != REQUEST_MICROPHONE || service == null) return;
+        boolean granted = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        // Refused without the rationale flag = "don't ask again": only the settings can grant it now.
+        microphoneRefused = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO);
+        if (granted) service.setMicrophone(true);
+        if (mediaDialog != null && mediaDialog.isShowing()) showMedia();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // Back from the system settings: refresh what the permission screen shows.
+        if (mediaDialog != null && mediaDialog.isShowing() && service != null) showMedia();
     }
 
     private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density); }

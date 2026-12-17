@@ -30,7 +30,6 @@ public final class ArchService extends Service {
         void desktopChanged();
     }
     enum Desktop { STOPPED, STARTING, RUNNING, FAILED }
-    static final String X11_PACKAGE = "com.termux.x11";
 
     final class Local extends Binder { ArchService service() { return ArchService.this; } }
 
@@ -46,14 +45,20 @@ public final class ArchService extends Service {
     private Ui ui;
     /** Forwards terminal callbacks to the attached Activity, if any. */
     TerminalSessionClient delegate;
+    private AudioBridge audio;
 
     @Override public void onCreate() {
         super.onCreate();
         runtime = new ArchRuntime(this);
+        audio = new AudioBridge(this, new java.io.File(runtime.rootfs, "tmp/archdroid-run"));
+        audio.setMicrophone(microphone());
         NotificationChannel channel = new NotificationChannel("session", "Sessione Arch Linux", NotificationManager.IMPORTANCE_LOW);
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
         wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ArchDroid:install");
         startForeground(1, notification("Pronto"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        // Protected system broadcast: no export flag needed. Sticky, so it fires at once.
+        registerReceiver(batteryReceiver, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        main.postDelayed(batteryRefresh, BATTERY_REFRESH_MS);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -70,9 +75,76 @@ public final class ArchService extends Service {
     @Override public IBinder onBind(Intent intent) { return new Local(); }
 
     @Override public void onDestroy() {
+        unregisterReceiver(batteryReceiver);
+        main.removeCallbacks(batteryRefresh);
         stopDesktop();
         stopSession();
         super.onDestroy();
+    }
+
+    // ---- battery: Android state -> guest /tmp/archdroid-battery -> archdroid-upower -> Plasma ----
+
+    private static final long BATTERY_REFRESH_MS = 30_000; // current/charge change without broadcasts
+    private Intent lastBattery;
+    private final android.content.BroadcastReceiver batteryReceiver = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context context, Intent intent) {
+            lastBattery = intent;
+            writeBattery();
+        }
+    };
+    private final Runnable batteryRefresh = new Runnable() {
+        @Override public void run() {
+            writeBattery();
+            main.postDelayed(this, BATTERY_REFRESH_MS);
+        }
+    };
+
+    /** key=value lines read by archdroid-upower.c (see its parse()). */
+    private void writeBattery() {
+        Intent b = lastBattery;
+        java.io.File tmp = new java.io.File(runtime.rootfs, "tmp");
+        if (b == null || !tmp.isDirectory()) return;
+        android.os.BatteryManager manager = getSystemService(android.os.BatteryManager.class);
+        int level = b.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1), max = b.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+        if (level < 0 || max <= 0) return;
+        String status;
+        switch (b.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, 1)) {
+            case android.os.BatteryManager.BATTERY_STATUS_CHARGING: status = "charging"; break;
+            case android.os.BatteryManager.BATTERY_STATUS_DISCHARGING: status = "discharging"; break;
+            case android.os.BatteryManager.BATTERY_STATUS_NOT_CHARGING: status = "not_charging"; break;
+            case android.os.BatteryManager.BATTERY_STATUS_FULL: status = "full"; break;
+            default: status = "unknown";
+        }
+        StringBuilder out = new StringBuilder();
+        out.append("level=").append(String.format(java.util.Locale.ROOT, "%.1f", 100.0 * level / max)).append('\n');
+        out.append("status=").append(status).append('\n');
+        out.append("plugged=").append(b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0 ? 1 : 0).append('\n');
+        out.append("present=").append(b.getBooleanExtra(android.os.BatteryManager.EXTRA_PRESENT, true) ? 1 : 0).append('\n');
+        out.append("temperature=").append(b.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0).append('\n');
+        out.append("voltage=").append(b.getIntExtra(android.os.BatteryManager.EXTRA_VOLTAGE, 0) / 1000.0).append('\n');
+        String technology = b.getStringExtra(android.os.BatteryManager.EXTRA_TECHNOLOGY);
+        if (technology != null) out.append("technology=").append(technology.replace('\n', ' ')).append('\n');
+        // Documented as µAh/µA, but some vendors (this HONOR: 9726, -324) report mAh/mA.
+        // No device battery is under 100 mAh, and a running tablet draws more than 10 mA.
+        long charge = manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+        if (charge > 0 && charge != Integer.MAX_VALUE) {
+            if (charge < 100_000) charge *= 1000;
+            out.append("charge_uah=").append(charge).append('\n');
+        }
+        long current = manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+        if (current != Integer.MIN_VALUE && current != 0) {
+            if (Math.abs(current) < 10_000) current *= 1000;
+            out.append("current_ua=").append(current).append('\n');
+        }
+        long toFull = manager.computeChargeTimeRemaining();
+        if (toFull > 0) out.append("time_to_full_s=").append(toFull / 1000).append('\n');
+        java.io.File file = new java.io.File(tmp, "archdroid-battery"), next = new java.io.File(tmp, "archdroid-battery.new");
+        try {
+            java.nio.file.Files.write(next.toPath(), out.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            java.nio.file.Files.move(next.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.io.IOException e) {
+            Logs.write(this, "android", "battery file: " + e.getMessage());
+        }
     }
 
     private Notification notification(String text) {
@@ -138,23 +210,18 @@ public final class ArchService extends Service {
 
     private void changed() { main.post(() -> { if (ui != null) ui.installChanged(); }); }
 
-    // ---- desktop: Android-side X server (Termux:X11) + guest Plasma session ----
+    // ---- desktop: guest session (archdroid-display + kwin_wayland + Plasma), shown by DisplayView ----
 
     private volatile Desktop desktop = Desktop.STOPPED;
     private volatile String desktopMessage = "";
-    private volatile boolean displayReady;
-    private Process xserver, plasma;
+    private Process plasma;
     private int generation;
 
     Desktop desktop() { return desktop; }
     String desktopMessage() { return desktopMessage; }
-    /** True once the X socket exists, i.e. the Termux:X11 Activity has something to show. */
-    boolean displayReady() { return displayReady; }
-
-    String x11Apk() {
-        try { return getPackageManager().getApplicationInfo(X11_PACKAGE, 0).sourceDir; }
-        catch (android.content.pm.PackageManager.NameNotFoundException missing) { return null; }
-    }
+    /** Unix socket of the guest's archdroid-display (host path of /tmp/archdroid-run/display.sock). */
+    java.io.File displaySocket() { return new java.io.File(runtime.rootfs, "tmp/archdroid-run/display.sock"); }
+    boolean displayReady() { return displaySocket().exists(); }
 
     private void desktopState(Desktop next, String message) {
         desktop = next;
@@ -177,95 +244,130 @@ public final class ArchService extends Service {
     synchronized void startDesktop() {
         if (desktop == Desktop.STARTING || desktop == Desktop.RUNNING) return;
         final int run = ++generation;
-        displayReady = false;
-        desktopState(Desktop.STARTING, "avvio del server X");
+        desktopState(Desktop.STARTING, "avvio di KWin e Plasma (fino a 2 minuti)");
         new Thread(() -> {
             try {
-                String apk = x11Apk();
-                if (apk == null) throw new java.io.IOException("Termux:X11 (com.termux.x11) non è installato");
                 runtime.prepareHost();
                 runtime.installGuestAssets();
-                java.io.File guestTmp = new java.io.File(runtime.rootfs, "tmp");
-                java.io.File socket = new java.io.File(guestTmp, ".X11-unix/X1");
-                java.io.File ready = new java.io.File(guestTmp, "archdroid-run/ready");
+                java.io.File ready = new java.io.File(runtime.rootfs, "tmp/archdroid-run/ready");
                 ready.delete();
-                socket.delete();
-                new java.io.File(guestTmp, ".X1-lock").delete();
-                // CmdEntryPoint runs the X server in this UID and hands the
-                // rendering connection to the Termux:X11 Activity over Binder.
-                ProcessBuilder builder = new ProcessBuilder("/system/bin/app_process", "-Xnoimage-dex2oat", "/",
-                    "--nice-name=archdroid-x11", "com.termux.x11.CmdEntryPoint", ":1").redirectErrorStream(true).directory(runtime.files);
-                builder.environment().remove("LD_LIBRARY_PATH");
-                builder.environment().remove("LD_PRELOAD");
-                builder.environment().put("CLASSPATH", apk);
-                builder.environment().put("TMPDIR", guestTmp.getPath());
-                // Guest /usr/share/X11/xkb is an absolute symlink, meaningless outside PRoot:
-                // resolve it against the rootfs for the Android-side server.
-                java.io.File xkb = new java.io.File(runtime.rootfs, "usr/share/X11/xkb");
-                java.nio.file.Path xkbPath = xkb.toPath();
-                if (java.nio.file.Files.isSymbolicLink(xkbPath)) {
-                    String target = java.nio.file.Files.readSymbolicLink(xkbPath).toString();
-                    xkb = target.startsWith("/") ? new java.io.File(runtime.rootfs, target.substring(1)) : new java.io.File(xkb.getParentFile(), target);
-                }
-                if (!new java.io.File(xkb, "rules").isDirectory()) throw new java.io.IOException("Dati XKB mancanti nel guest: " + xkb);
-                builder.environment().put("XKB_CONFIG_ROOT", xkb.getPath());
-                builder.environment().put("TERMUX_X11_DEBUG", "1");
-                Process server = builder.start();
-                synchronized (this) { xserver = server; }
-                pump(server, "display");
-                for (int n = 0; n < 150 && !socket.exists(); n++) {
-                    if (!server.isAlive()) throw new java.io.IOException("Il server X è terminato (exit " + server.exitValue() + "), vedi display.log");
-                    Thread.sleep(100);
-                }
-                if (!socket.exists()) throw new java.io.IOException("Il socket X11 non è comparso, vedi display.log");
-                displayReady = true;
-                desktopState(Desktop.STARTING, "avvio di KWin e Plasma (fino a 2 minuti)");
-                Process session = runtime.start("/usr/bin/env", "ARCHDROID_SCALE=" + scale(), "ARCHDROID_SCALE_FORCE=" + (takeScaleChange() ? "1" : "0"), "/usr/bin/dbus-run-session", "--", "/bin/bash", "/usr/local/lib/archdroid/session.sh");
+                displaySocket().delete();
+                Process session = runtime.startAs(user(), "/usr/bin/env", "ARCHDROID_SCALE=" + scale(), "/usr/bin/dbus-run-session", "--", "/bin/bash", "/usr/local/lib/archdroid/session.sh");
                 synchronized (this) { plasma = session; }
                 pump(session, "plasma");
-                for (int n = 0; n < 240 && !ready.exists(); n++) {
+                for (int n = 0; n < 360 && !ready.exists(); n++) {
                     if (!session.isAlive()) throw new java.io.IOException("La sessione Plasma è terminata (exit " + session.exitValue() + "), vedi plasma.log");
                     Thread.sleep(500);
                 }
-                if (!ready.exists()) throw new java.io.IOException("Plasma non è diventato pronto in 2 minuti, vedi plasma.log");
+                if (!ready.exists()) throw new java.io.IOException("Plasma non è diventato pronto in 3 minuti, vedi plasma.log");
                 desktopState(Desktop.RUNNING, "Plasma attivo");
+                audio.start();
+                if (microphone()) main.post(this::foregroundTypes);
                 int code = session.waitFor();
                 if (run == generation) { stopProcesses(); desktopState(code == 0 ? Desktop.STOPPED : Desktop.FAILED, "sessione terminata, exit " + code); }
             } catch (Throwable problem) {
-                if (run == generation) { stopProcesses(); displayReady = false; desktopState(Desktop.FAILED, String.valueOf(problem.getMessage())); }
+                if (run == generation) { stopProcesses(); desktopState(Desktop.FAILED, String.valueOf(problem.getMessage())); }
             }
         }, "archdroid-desktop").start();
     }
 
-    /** KWin output scales offered in the panel; "1" is the verified baseline. */
-    static final String[] SCALES = {"1", "1.25", "1.5", "1.75", "2"};
-
-    String scale() {
-        String value = getSharedPreferences("archdroid", MODE_PRIVATE).getString("scale", "1");
-        return java.util.Arrays.asList(SCALES).contains(value) ? value : "1";
+    /** Guest user for the desktop and the terminal, chosen on the login screen (null = never chosen). */
+    String user() {
+        String user = getSharedPreferences("archdroid", MODE_PRIVATE).getString("user", null);
+        return user != null && runtime.users().contains(user) ? user : null;
     }
 
-    /** True once after the panel changed the scale: only then it overrides Plasma's own setting. */
-    private boolean scaleChanged;
+    void setUser(String user) {
+        getSharedPreferences("archdroid", MODE_PRIVATE).edit().putString("user", user).apply();
+        Logs.write(this, "android", "login user " + user);
+    }
 
-    private synchronized boolean takeScaleChange() { boolean changed = scaleChanged; scaleChanged = false; return changed; }
+    // ---- sound ---------------------------------------------------------------------------
+
+    boolean microphonePermitted() { return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED; }
+
+    /** The user's switch "Microfono per Linux" (off by default), effective only with RECORD_AUDIO. */
+    boolean microphone() { return getSharedPreferences("archdroid", MODE_PRIVATE).getBoolean("microphone", false) && microphonePermitted(); }
+
+    /** Call from the UI (app in foreground): Android lets a service start using the mic only then. */
+    void setMicrophone(boolean on) {
+        getSharedPreferences("archdroid", MODE_PRIVATE).edit().putBoolean("microphone", on).apply();
+        Logs.write(this, "audio", "microphone " + (on ? "on" : "off"));
+        foregroundTypes();
+        audio.setMicrophone(microphone());
+    }
+
+    /**
+     * The foreground service also declares the microphone type while the guest may record,
+     * so recording continues when the app is in the background (Android 14+ requirement).
+     */
+    private void foregroundTypes() {
+        int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+        if (microphone()) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        try {
+            startForeground(1, notification(desktop == Desktop.RUNNING ? "Desktop Plasma attivo" : "Pronto"), types);
+        } catch (RuntimeException e) { // e.g. not allowed while the app is in the background
+            Logs.write(this, "audio", "foreground service type: " + e);
+        }
+    }
+
+    /** Desktop scales offered in the panel, sent to KWin as the host's fractional scale. */
+    static final String[] SCALES = {"1", "1.25", "1.5", "1.75", "2", "2.5", "3"};
+
+    /**
+     * Canonical form of a desktop scale ("2.5000" -> "2.5"), or null outside 1-3 (the range
+     * session.sh and archdroid-display accept). Plasma's display settings may pick any step.
+     */
+    static String normalizeScale(String value) {
+        try {
+            java.math.BigDecimal scale = new java.math.BigDecimal(value.trim()).setScale(3, java.math.RoundingMode.HALF_UP);
+            if (scale.compareTo(java.math.BigDecimal.ONE) < 0 || scale.compareTo(java.math.BigDecimal.valueOf(3)) > 0) return null;
+            return scale.stripTrailingZeros().toPlainString();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    String scale() {
+        String value = normalizeScale(getSharedPreferences("archdroid", MODE_PRIVATE).getString("scale", "2"));
+        return value != null ? value : "2";
+    }
 
     synchronized void setScale(String value) {
-        scaleChanged = true;
-        getSharedPreferences("archdroid", MODE_PRIVATE).edit().putString("scale", value).apply();
-        Logs.write(this, "android", "desktop scale set to " + value);
+        String scale = normalizeScale(value);
+        if (scale == null || scale.equals(scale())) return;
+        getSharedPreferences("archdroid", MODE_PRIVATE).edit().putString("scale", scale).apply();
+        Logs.write(this, "android", "desktop scale set to " + scale);
+    }
+
+    /**
+     * Changes the scale of the running desktop without restarting it, through
+     * archdroid-display's control socket. Blocking (call off the main thread);
+     * false when no running desktop accepted it.
+     */
+    boolean applyScaleLive(String value) {
+        if (desktop != Desktop.RUNNING) return false;
+        java.io.File control = new java.io.File(displaySocket().getParentFile(), "control.sock");
+        try (android.net.LocalSocket socket = new android.net.LocalSocket()) {
+            socket.connect(new android.net.LocalSocketAddress(control.getPath(), android.net.LocalSocketAddress.Namespace.FILESYSTEM));
+            socket.getOutputStream().write(("scale " + value + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            Logs.write(this, "display", "live scale " + value);
+            return true;
+        } catch (java.io.IOException e) {
+            Logs.write(this, "display", "live scale failed: " + e.getMessage());
+            return false;
+        }
     }
 
     private synchronized void stopProcesses() {
+        audio.stop();
         if (plasma != null) { plasma.destroy(); plasma = null; }
-        if (xserver != null) { xserver.destroy(); xserver = null; }
     }
 
     synchronized void stopDesktop() {
-        if (desktop == Desktop.STOPPED && xserver == null && plasma == null) return;
+        if (desktop == Desktop.STOPPED && plasma == null) return;
         generation++;
         stopProcesses();
-        displayReady = false;
         desktopState(Desktop.STOPPED, "arrestato");
     }
 
@@ -275,7 +377,7 @@ public final class ArchService extends Service {
     TerminalSession startSession() throws Exception {
         if (session != null && session.isRunning()) return session;
         runtime.prepareHost();
-        List<String> command = runtime.command("xterm-256color", "/bin/bash", "-l");
+        List<String> command = runtime.commandAs("xterm-256color", user(), "/bin/bash", "-l");
         Logs.write(this, "runtime", "START command=" + command);
         session = new TerminalSession(runtime.proot, runtime.files.getPath(), command.toArray(new String[0]),
             runtime.hostEnvironment(), 5000, new TerminalSessionClient() {

@@ -1,6 +1,6 @@
 # ArchDroid — AI operational memory
 
-Updated 2026-12-16. Rules: `AGENTS.md` (no Git writes by agents, ever).
+Updated 2026-12-17. Rules: `AGENTS.md` (no Git writes by agents, ever).
 After reading: wait for explicit operator instructions; do not resume builds/ADB on your own.
 Shell: zsh on host; use `export ANDROID_SERIAL=AFAGBB4C09003033` + bash scripts (`device.sh` needs bash).
 
@@ -10,50 +10,66 @@ Arch Linux ARM64 on non-rooted Android tablet HONOR ROD2-W09 (Android 16/API 36,
 arm64, ADB serial `AFAGBB4C09003033`, 3000x1920). Spec: `requirements.md — Android Linux Desktop Environment.md`.
 Three tracks:
 
-1. **Standalone APK `it.archdroid.app`** — installs Arch + Plasma 6.7.5; opening app shows Plasma. WORKING (verified 2026-12-16).
-2. **Termux baseline** — Termux + PRoot + Termux:X11 + system KWin (X11 windowed, QPainter) → Plasma 6. Stable; must stay intact. Its pacman cache is the APK's Plasma snapshot source.
+1. **Standalone APK `it.archdroid.app`** — installs Arch + official Plasma 6.8 on-device (no PC, no Termux:X11); opening app shows Plasma. WORKING (verified 2026-12-17).
+2. **Termux baseline** — Termux + PRoot + Termux:X11 + system KWin (X11 windowed, QPainter) → Plasma 6. Stable; must stay intact.
 3. **Anland KWin port (Milestone 9.2)** — experimental GPU/dma-buf presentation. Paused at level D.
 
 ## Track 1: APK (`app/`)
 
 Docs: `docs/apk-launcher.md`. Build `./scripts/build.sh` → `app/build/outputs/apk/debug/app-debug.apk`.
-Device check: `./scripts/dev-cycle.sh` (force-stops app = kills desktop/shell). Guest probe: `./scripts/app-doctor.sh ['guest cmd']` (run-as; no `/mnt/*` binds).
-Snapshot: `./scripts/push-plasma-snapshot.sh [hostdir]` → app `files/plasma-repo` (guest `/mnt/plasma-repo`).
+Device check: `./scripts/dev-cycle.sh` (force-stops app = kills desktop/shell). Guest probe: `./scripts/app-doctor.sh ['guest cmd']` (run-as; env `APP_DOCTOR_ROOT=0`, `APP_DOCTOR_BINDS`, `APP_DOCTOR_PRE`).
+Operator requirement (2026-12-16): install must work on-device with NO PC, only official ALARM repos (no snapshots, no third-party archives).
 
 - `app/src/main/java/it/archdroid/app/`
-  - `MainActivity` installer / control panel / `TerminalView`. Launch without extras auto-starts desktop and opens `com.termux.x11/.MainActivity`. Extras: `run_id`, `auto_install`, `panel` (bool).
-  - `ArchService` foreground (specialUse): installer thread, `TerminalSession`, desktop state machine (`startDesktop`: X server → wait `rootfs/tmp/.X11-unix/X1` → `dbus-run-session session.sh` → wait `rootfs/tmp/archdroid-run/ready`).
-  - `Installer` rootfs (HTTP→MD5→gzip→`TarExtractor`, `provision.sh`, marker `files/rootfs.installed`) then desktop (`desktop-setup.sh`, marker `files/desktop.installed`).
-  - `ArchRuntime` paths + PRoot argv/env; binds external files dir → `/mnt/android`, `files/plasma-repo` → `/mnt/plasma-repo`.
+  - `MainActivity` screens: installer / login (desktop not STARTING/RUNNING: pick guest user, "Nuovo utente…" dialog) / panel (+"Cambia utente") / desktop (`DisplayView` full screen, immersive) / terminal. Back on desktop → panel. Extras: `run_id`, `auto_install`, `panel`.
+  - `DisplayView` SurfaceView: connects to `rootfs/tmp/archdroid-run/display.sock`, maps frame file, `lockHardwareCanvas`, acks; input: touch, mouse (ptr), keys (scan code or keycode→evdev table), 3-finger tap = soft keyboard (`TYPE_NULL`). Physical keys handled in `dispatchKeyEventPreIme` (bypass IME: it ate Backspace as deleteSurroundingText on a dummy buffer and held letters while composing). Soft keyboard: `GuestInput` maps commit/composing/delete → key taps via virtual KCM (US positions; chars without a key dropped).
+  - `ArchService` foreground: installer thread, `TerminalSession`, desktop = `dbus-run-session session.sh` as pref `user` (`user()`, null until login; terminal uses it too) (wait `rootfs/tmp/archdroid-run/ready`). Scale pref (any 1–3, default 2, menu `SCALES`); `applyScaleLive` → `control.sock` (no restart); `DisplayView` gets host `scale S` → `setScale`.
+  - `Installer` rootfs (HTTP→MD5→gzip→`TarExtractor`, `provision.sh`, `files/rootfs.installed`) then `desktop-setup.sh`. `files/desktop.installed` holds `ArchRuntime.DESKTOP_SETUP` (now "4" = +sudo); bump it when the package set changes → existing installs rerun desktop stage.
+  - `ArchRuntime` paths + PRoot argv/env (binds external files dir → `/mnt/android`). `commandAs/startAs(user)`: PRoot `-0` + `setpriv --reuid=U --regid=users --init-groups` (PRoot fake_id0 emulates setuid; files owned by app uid are reported as current fake uid). `users()` parses rootfs `etc/passwd` (root + uid 1000–59999). `addUser` → `user-add.sh NAME /tmp/archdroid-new-password` (useradd -m -g users -G wheel,video,audio,sys,lp,storage,scanner,games,network,disk,input if present; chpasswd; sudoers.d wheel).
   - `Diagnostics`, `Logs` (`files/logs/{android,install,runtime,display,plasma}.log`, logcat tag `ArchDroid`).
-- Guest assets `app/src/main/assets/guest/` → `/usr/local/lib/archdroid/`: `session.sh` (KWin nested in X :1, size = X root, `ARCHDROID_SCALE` default 1, `KWIN_COMPOSE=Q`, udev shim LD_PRELOAD, logs `/tmp/archdroid-run/*.log`), `desktop-setup.sh`, `udev-nested.c`.
-- X server: `app_process … com.termux.x11.CmdEntryPoint :1` with `CLASSPATH` = Termux:X11 base.apk, runs in app UID; Termux:X11 Activity connects cross-UID (verified). Requires `com.termux.x11` installed + manifest `<queries>`.
+- Guest assets `app/src/main/assets/guest/` → `/usr/local/lib/archdroid/` (recopied each start):
+  - `desktop-setup.sh`: `pacman -Syyu --needed` official Plasma set (kwin, plasma-workspace, plasma-desktop, kscreen, powerdevil, upower, sudo, konsole, breeze, xorg-xwayland, wayland-utils, wayland-protocols, gcc, dolphin, kate, fonts); restores `pacman.conf.archdroid-orig` if old `[archdroid-plasma]` snapshot present; writes `/etc/sudoers.d/10-archdroid-wheel`; runs `build-native.sh`; requires kwin ≥ 6.8.
+  - `build-native.sh`: rebuilds on source sha change → `archdroid-display` (wayland-scanner on wayland-protocols XMLs; `-lwayland-server -lxkbcommon -lm`, no pkg-config in guest), `udmabuf-shim.so`, `kwin-hooks.so`, `archdroid-upower` (glib include paths hardcoded), `udev-nested.so`.
+  - `session.sh`: archdroid-display (`ARCHDROID_SCALE`, socket `/tmp/archdroid-run/display.sock`, Wayland `archdroid-host`) → `kwin_wayland --wayland-display=archdroid-host --socket=wayland-0 --scale --xwayland` with `LD_PRELOAD=udmabuf-shim.so:kwin-hooks.so:udev-nested.so` (env `ARCHDROID_CONTROL_SOCKET`, `ARCHDROID_SCALE_FILE=/tmp/archdroid-run/scale`) → kactivitymanagerd, plasmashell (`QT_QUICK_BACKEND=software`).
+  - `archdroid-display.c`: minimal host compositor; app protocol text lines (`size/ack/touch/ptr/key/scale` ↔ `frame SEQ W H FILE`, `scale S`), new frame file per size, flow control by ack, idle frame callbacks 250 ms without app. `control.sock`: one-shot `scale S` lines; `set_scale` (1–3, /120) → preferred_scale + configure, writes scale file, tells app.
+  - `session.sh` also: system bus + `archdroid-upower`, powerdevil (battery).
+  - `kwin-hooks.c` (kwin only, inherited by Xwayland): (1) `wl_proxy_marshal_array_flags`: `glFinish()` before every `wl_surface.commit` (KWin nested endFrame only glFlush; threaded llvmpipe on memfd = no implicit sync → torn frames). (2) wraps `kde_output_configuration_v2` impl table (scale op 4, apply op 5) → `scale S` to control.sock; hooks `wl_resource_instance_of` (qtwaylandscanner `fromResource` checks impl ptr; without it KWin segfaults); (3) rewrites `kde_output_device_v2.scale` event (op 4) with scale file, resends scale+done (op 3) after apply. All interposition verified via GOT relocs in guest libwayland.
 - PRoot: `scripts/fetch-proot.sh` pins Termux debs by SHA-256 → `app/src/main/jniLibs/arm64-v8a/lib{proot,proot-loader,talloc,android-shmem}.so` (gitignored, auto-fetched by build).
-- Gradle: AGP 8.9.2, compile/target 35, minSdk 30, JDK 17 in `.toolchain/` (`scripts/env.sh`). Terminal libs: JitPack `com.github.termux.termux-app:terminal-{view,emulator}:v0.118.3`. No own native code.
+- Gradle: AGP 8.9.2, compile/target 35, minSdk 30, JDK 17 in `.toolchain/` (`scripts/env.sh`). Terminal libs: JitPack `com.github.termux.termux-app:terminal-{view,emulator}:v0.118.3`. No own native code in APK.
 
 Do not reverse:
-- **KWin ≥ 6.8 cannot display here**: QPainter removed from X11-windowed/Wayland/virtual backends; needs DRM/dma-buf render device (`/dev/udmabuf` root-only) → SIGSEGV in `X11WindowedOutput`. Desktop = frozen Plasma 6.7.5 snapshot (kwin/plasma 6.7.5-1, qt6-base 6.11.2-3, 1085 pkgs, 2.3 GB) as sole repo `[archdroid-plasma]` (`SigLevel = Required DatabaseNever`); rolling repos saved in `/etc/pacman.conf.archdroid-orig`. Never `-Syu` against rolling repos. `repo-add -n -p` (cache holds duplicate versions).
-- adb-pushed files in `/sdcard/Android/data/<pkg>` are `2000:2000 0600`, unreadable by app → always stream via `run-as` into private storage.
+- KWin ≥ 6.8 has no QPainter; GPU-less path = KWin software render device (llvmpipe, `EGL_MESA_device_software`), enabled only if `/dev/udmabuf` opens (root-only on tablet) → `udmabuf-shim.c` fakes it (memfd, char 10:125, `UDMABUF_CREATE`→dup memfd). llvmpipe imports dma-buf via lseek+mmap (works on memfd).
+- x11-windowed backend needs a DRI3 device (Termux:X11 has none) → KWin nested Wayland backend on `archdroid-display`. KWin requires host globals: wl_compositor≥4, wl_subcompositor, xdg_wm_base, wp_viewporter, wp_single_pixel_buffer_manager_v1, wl_seat, zwp_pointer_constraints_v1, wp_presentation; render device from linux-dmabuf v4 feedback main device (= 10:125). Scale only via host wp_fractional_scale (nested KWin ignores Plasma scale). KWin presents black single-pixel toplevel + layer subsurfaces (viewport src/dst); cursor via wl_pointer.set_cursor (ignored).
+- dma-buf formats advertised: ABGR8888/XBGR8888 linear only (memory RGBA = Android ARGB_8888 Bitmap, no swizzle).
+- adb-pushed files in `/sdcard/Android/data/<pkg>` are `2000:2000 0600`, unreadable by app → stream via `run-as` into private storage.
 - targetSdk ≥ 29 ⇒ exec only from `nativeLibraryDir`; hence `useLegacyPackaging true`, `PROOT_LOADER`, lib*.so naming. `files/host-lib/libtalloc.so.2` symlink refreshed each start.
-- `XKB_CONFIG_ROOT` = rootfs `usr/share/xkeyboard-config-2` symlink resolved on host side. Empty `/etc/machine-id` regenerated.
 - Skip `boot/`, `usr/lib/firmware/`, `usr/lib/modules/`; provisioning removes `linux-aarch64`, `linux-firmware*`, `mkinitcpio*`.
-- pacman.conf: `DisableSandbox*` on, `CheckSpace` off. `--link2symlink`. Rootfs URL HTTP-only (`usesCleartextTraffic`), MD5-checked.
+- pacman.conf: `DisableSandbox*` on, `CheckSpace` off. `--link2symlink`. Rootfs URL HTTP-only (`usesCleartextTraffic`), MD5-checked. Always `pacman -Syy` (mirror redirector served a stale db → 404).
+- app-doctor.sh must `cd /data/data/<pkg>/files` (link2symlink absolute paths).
 
-Verified on device (2026-12-16): rootfs install, desktop install from snapshot (~18 min, `ARCHDROID_DESKTOP_OK`), app open → Plasma full-screen (X root 1920x2732 portrait, scale 1), touch/click opens Kickoff, cold restart OK, `dev-cycle.sh` PASS (`screen=panel`); earlier: shell, pacman, DNS/HTTPS, APK update keeps rootfs.
-NOT verified: apps (Konsole/Dolphin/Kate), offline rootfs archive, interrupted download, long background run, hardware keyboard.
-Scale/display KCM: snapshot lacks kscreen ⇒ rebuilt: `packaging/kscreen/PKGBUILD` (Arch 6.7.5-1 + aarch64, pkgrel 1.1, no kimageformats) via `scripts/build-kscreen.sh` (makepkg in guest as fake uid 1000, `APP_DOCTOR_ROOT=0`) → `artifacts/plasma-extra/*.pkg.tar.xz` (unsigned, gitignored) → app `files/plasma-repo/extra/` → `desktop-setup.sh` `pacman -U`. Installed + verified on tablet (Display Configuration opens; kscreen-doctor scale change applied/saved).
-KWin 6.7.5 IGNORES `--scale`; scale = `/root/.config/kwinoutputconfig.json` (else DPI guess = 1). session.sh seeds it from app pref if missing; overwrites only when `ARCHDROID_SCALE_FORCE=1` (set once by panel "Scala desktop", `ArchService.setScale`). Otherwise Plasma settings win.
-Rotation: `assets/guest/archdroid-fit.c` (built by session.sh when source changes; log `/tmp/archdroid-run/fit.log`) resizes KWin window to X root; KWin resizes output. Verified by operator.
-app-doctor.sh: must `cd /data/data/<pkg>/files` (link2symlink stores absolute `/data/data/...` paths; `/data/user/0` breaks exec of hardlinked files); binds `files/plasma-repo` → `/mnt/plasma-repo`.
-Known UX gaps: Termux:X11 default trackpad input mode; software rendering ~1–2 FPS idle; snapshot not bundled.
+Verified 2026-12-17 (tablet): `pm clear` + app *Installa* → ~35 min → `ARCHDROID_DESKTOP_OK` → Plasma 6.8.4 full screen in app ~15 s later; touch opens Kickoff; KWin OpenGL ES 3.2 llvmpipe (LLVM 23.1.7). Old LLVM 22 SIGILL (SVE implied by MCPU cortex-x4, kernel lacks `sve`) not seen with LLVM 23; fallback idea: bind `/proc/cpuinfo` without `CPU part`.
+NOT verified: FPS, rotation, keyboards (soft/hardware), apps (Konsole/Dolphin/Kate), Xwayland apps, mouse cursor (not drawn), long background run, interrupted download. Possible glitch: small blue rectangle near Kickoff "Favorites".
+Snapshot tooling (push-plasma-snapshot.sh, build-kscreen.sh, packaging/kscreen, artifacts/plasma-extra) deleted 2026-12-17; Termux:X11 not needed. Test helpers: `diagnostics/display-test-client.c` (stand-in for the app on the display socket), `diagnostics/llvmpipe-udmabuf-probe.c`.
 
-### Fresh install (clear app data wipes rootfs AND `files/plasma-repo` + `extra/`)
-1. Termux:X11 installed. 2. `./scripts/install.sh` (if needed). 3. `./scripts/push-plasma-snapshot.sh` (works before first app start; source = Termux baseline pacman cache, read-only; also pushes `artifacts/plasma-extra/`). 4. Open app → Installa (rootfs via network ~2 min, desktop ~18 min). Without step 3 the desktop stage fails with exit 20; push, then retry.
-After clear data: scale pref lost → seeded 1 (change in Plasma Display Configuration or panel).
-Not yet tested end-to-end: fresh install including kscreen via `desktop-setup.sh` `pacman -U`.
+### Work 2026-12-17 (operator's 3 points)
+- Glitches (while moving windows): fixed by kwin-hooks glFinish-before-commit; operator confirmed ("mi sembra funzioni tutto"). Fallback if issues return: `LP_NUM_THREADS=0` for kwin.
+- Scale via kscreen: VERIFIED on tablet with `kscreen-doctor output.WL-0.scale.1.5` → host 1.5, KWin 2000x1280, app pref saved, kscreen shows correct scale; restored to 2. App-panel live path (`applyScaleLive`) built, not device-tested. Not tested: System Settings GUI (confirm/revert dialog).
+- Battery: DONE + verified (tray icon, popup "Charging 100%"). Chain: `ArchService.writeBattery` (ACTION_BATTERY_CHANGED + 30 s refresh; mAh/mA→µ heuristics, HONOR bug) → `rootfs/tmp/archdroid-battery` → `archdroid-upower.c` (GDBus, interfaces loaded from upower's own XML with DTD entities stripped; polls 5 s by mtime+inode) on private system bus `archdroid-system-bus.conf` (`/run/dbus/system_bus_socket`, no activation) → Solid. Battery applet only instantiated when `org.kde.Solid.PowerManagement` exists → session runs `/usr/lib/org_kde_powerdevil`; `$HOME/.config/powerdevilrc` seeded once (no dim/DPMS/suspend, BatteryCriticalAction=0). sysfs power_supply = Permission denied (verified).
+- Known cosmetic: brightness applet shown in tray (powerdevil) but no controllable backlight; "Power Profile not available" (no power-profiles-daemon).
 
-### Operator testing (from 2026-12-16)
-Operator will wipe app data, redo full install, and try creating a normal guest user. Note: app always runs PRoot `-0` (guest root); session/terminal have no non-root user support yet. Ask for results first next session.
+### Work 2026-12-17 evening (operator feedback after free use)
+Reported: some keys dead (Backspace) on HONOR Smart Keyboard (BT, US layout, scan codes standard); typing lag (letters appear much later); wants a non-root admin user picked in the app before entering; audio/camera = analysis only.
+- Done: IME bypass + GuestInput; login screen + user creation; session/terminal as user; sudo (DESKTOP_SETUP 4). Operator installed fresh (~16:30), created `psyke`, desktop runs as uid 1001 (dbus confirms).
+- Verified on tablet: user-add.sh end-to-end (temp user: groups OK, chpasswd OK, `sudo -S id` → root); injected `input keyevent DEL` and `input text` reach Kickoff search immediately (soft path). Hardware keyboard (preIme path) VERIFIED by operator: Backspace works, no typing lag. Rootfs also has ALARM default user `alarm` (shown on login screen; operator: keep it).
+- PRoot does not emulate setgroups → sudo said "may not run sudo"; fix `Set group_source dynamic` in /etc/sudo.conf (desktop-setup.sh + user-add.sh; applied by hand on tablet, new APK built not installed). `setpriv` fails in app-doctor ("keep process capabilities") but works in the app; use `runuser -u U` in app-doctor.
+- sudo VERIFIED by operator (installing packages). Earlier "wrong password" = pam_faillock (deny 3, 10 min; also my `wrongpass` tests counted) → `faillock --user U --reset`. New-user dialog warns about it. Operator had uncommented %wheel in /etc/sudoers by hand (sudoers.d rule already present).
+- Logout froze app: session ended fine (plasma-shutdown → kwin exit 0 → STOPPED) but desktop view kept last frame. Fix: `MainActivity.desktopChanged` → render() (login screen) when STOPPED/FAILED with desktop view. VERIFIED: real logout via `org.kde.Shutdown.logout` → login screen. APK installed.
+- Test trick: session bus address from `/proc/<plasmashell>/environ` (run-as), then app-doctor `DBUS_SESSION_BUS_ADDRESS=... runuser -u U -- qdbus6 ...`.
+- Android permissions do NOT unlock /dev/snd or /dev/video* (system:audio / system:camera 0660, SELinux enforcing, platform.xml maps no gid to CAMERA/RECORD_AUDIO; checked read-only). They only enable the Java APIs → bridge design.
+- Audio bridge: VERIFIED on tablet (operator heard sounds; Android AudioTrack started/paused, wpctl defaults "Android"/"Microfono Android"). `assets/guest/archdroid-audio.conf` (→ `/etc/pipewire/pipewire.conf.d/50-archdroid.conf`) = module-access `access.socket` unrestricted (+ `module.access=false` disables default legacy one) + 2 `module-pipe-tunnel`: sink "Android" → FIFO `/tmp/archdroid-run/audio-out` (S16LE 48k stereo; sink not a driver → paced by Dummy-Driver; drops when full; node.latency 512/48000 keeps writes ≤ PIPE_BUF), source "Microfono Android" ← `audio-in` (mono, timer driver). session.sh starts pipewire, wireplumber, pipewire-pulse. `AudioBridge.java`: poll/read FIFO → AudioTrack (pause after 1 s idle; reopen on POLLHUP/EOF/inode change); AudioRecord → non-blocking writes, only with pref `microphone` + RECORD_AUDIO; FGS type `microphone` via `foregroundTypes()`. Panel "Audio e fotocamera" = guided permission dialog. Mic path NOT device-tested. DESKTOP_SETUP 5 (+pipewire, pipewire-pulse, wireplumber, plasma-pa).
+- PRoot quirks fixed in `udev-nested.c` (preloaded in whole session): (1) fake udev monitor now wraps ALL 12 `udev_monitor_*` and resolves real ones via `dlopen("libudev.so.1", RTLD_NOLOAD)` when RTLD_NEXT is NULL (libudev dlopen'd RTLD_LOCAL by SPA ALSA plugin / Chromium → wireplumber segfault at NULL). (2) `openat` of `/proc/PID/root` ENOENT → EACCES: PipeWire's Flatpak check otherwise marks every client `pipewire.sec.flatpak` and wireplumber gives R-X only (nothing linked, clients hang).
+- Browsers: `assets/guest/archdroid-env.sh` → `/etc/profile.d/archdroid.sh` (sourced by session.sh, exported to D-Bus activation): `MOZ_SHM_NO_SEALS=1` (Firefox IPC shm seal check fails under PRoot: "Shared memory PlatformHandle is not safe to map"), MOZ_DISABLE_*_SANDBOX, `QTWEBENGINE_DISABLE_SANDBOX=1`, appends `--no-sandbox` to `~/.config/chromium-flags.conf`. VERIFIED in Plasma: Firefox (fresh profile) and Chromium render example.org. Operator's Firefox profile (created during crashes) exits silently → advise new profile. `vivaldi-snapshot` (AUR) installed x86-64 binary on aarch64 → cannot run. Firefox+Chromium+strace installed by me in guest. /dev/shm only bound in app (not app-doctor: use `APP_DOCTOR_BINDS='-b $PWD/rootfs/tmp:/dev/shm'`).
+- Camera plan: app Camera2 → frames → guest PipeWire Video/Source node (or LD_PRELOAD fake V4L2); Kamoso needs a detectable device.
 
 ## Track 2: Termux baseline
 

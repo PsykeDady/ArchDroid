@@ -55,13 +55,13 @@ final class Installer {
     }
 
     private void installDesktop() throws Exception {
-        listener.progress("Installazione del desktop Plasma 6.7.5 dallo snapshot locale (10-20 minuti)", -1, -1);
+        listener.progress("Installazione del desktop KDE Plasma dai repository ufficiali (15-25 minuti)", -1, -1);
         Files.deleteIfExists(runtime.desktopMarker.toPath());
         runtime.installGuestAssets();
         log("Installazione di KDE Plasma nel guest...");
         int result = runtime.run(this::log, "/bin/bash", "/usr/local/lib/archdroid/desktop-setup.sh");
         if (result != 0) throw new IOException("Installazione del desktop fallita, exit " + result);
-        Files.write(runtime.desktopMarker.toPath(), "ok\n".getBytes(StandardCharsets.US_ASCII));
+        Files.write(runtime.desktopMarker.toPath(), (ArchRuntime.DESKTOP_SETUP + "\n").getBytes(StandardCharsets.US_ASCII));
         log("Desktop Plasma installato");
     }
 

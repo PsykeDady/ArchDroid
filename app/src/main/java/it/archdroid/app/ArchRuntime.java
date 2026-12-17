@@ -35,7 +35,20 @@ final class ArchRuntime {
     }
 
     boolean installed() { return marker.isFile() && new File(rootfs, "usr/bin/bash").exists(); }
-    boolean desktopInstalled() { return installed() && desktopMarker.isFile() && new File(rootfs, "usr/bin/kwin_wayland").exists(); }
+    /**
+     * Revision of desktop-setup.sh's package set, stored in {@link #desktopMarker}. Raising it
+     * makes existing installs rerun the desktop stage (2 = kscreen, 3 = powerdevil, 4 = sudo, 5 = pipewire + plasma-pa).
+     */
+    static final String DESKTOP_SETUP = "5";
+
+    boolean desktopInstalled() {
+        if (!installed() || !new File(rootfs, "usr/bin/kwin_wayland").exists()) return false;
+        try {
+            return new String(Files.readAllBytes(desktopMarker.toPath()), StandardCharsets.US_ASCII).trim().equals(DESKTOP_SETUP);
+        } catch (IOException e) {
+            return false;
+        }
+    }
 
     /** Copies the guest-side scripts shipped in the APK; rerun at every start so updates apply. */
     void installGuestAssets() throws IOException {
@@ -87,26 +100,70 @@ final class ArchRuntime {
         };
     }
 
-    /** Full argv (argv[0] included) running {@code guest} inside the rootfs with a clean environment. */
-    List<String> command(String term, String... guest) {
+    /** Full argv (argv[0] included) running {@code guest} as root inside the rootfs with a clean environment. */
+    List<String> command(String term, String... guest) { return commandAs(term, null, guest); }
+
+    /**
+     * As {@link #command(String, String...)}, as guest user {@code user} (null or "root" = root).
+     * PRoot fakes root (-0) and emulates setuid(), so setpriv switches the identity programs
+     * see; files stay owned by the Android app's uid, which PRoot reports as the current user.
+     */
+    List<String> commandAs(String term, String user, String... guest) {
+        boolean root = user == null || user.equals("root");
+        String home = root ? "/root" : "/home/" + user, name = root ? "root" : user;
         List<String> a = new ArrayList<>(Arrays.asList(proot, "--kill-on-exit", "--link2symlink", "--sysvipc", "-0",
             "-r", rootfs.getPath(), "-b", "/dev", "-b", "/proc", "-b", "/sys",
             "-b", "/dev/urandom:/dev/random",
             "-b", "/proc/self/fd:/dev/fd", "-b", "/proc/self/fd/0:/dev/stdin",
             "-b", "/proc/self/fd/1:/dev/stdout", "-b", "/proc/self/fd/2:/dev/stderr",
             "-b", new File(rootfs, "tmp") + ":/dev/shm"));
-        for (String name : new String[] {"loadavg", "stat", "uptime", "version", "vmstat"})
-            if (!new File("/proc/" + name).canRead()) { a.add("-b"); a.add(new File(fakeProc, name) + ":/proc/" + name); }
+        for (String file : new String[] {"loadavg", "stat", "uptime", "version", "vmstat"})
+            if (!new File("/proc/" + file).canRead()) { a.add("-b"); a.add(new File(fakeProc, file) + ":/proc/" + file); }
         if (shared != null && (shared.isDirectory() || shared.mkdirs())) { a.add("-b"); a.add(shared + ":/mnt/android"); }
-        // Plasma 6.7.5 package snapshot in app-private storage (files pushed via adb into the
-        // shared folder are owned by the shell user and unreadable by the app).
-        File repo = new File(files, "plasma-repo");
-        if (repo.isDirectory()) { a.add("-b"); a.add(repo + ":/mnt/plasma-repo"); }
-        a.addAll(Arrays.asList("-w", "/root", "/usr/bin/env", "-i", "HOME=/root", "USER=root", "LOGNAME=root",
+        a.addAll(Arrays.asList("-w", home));
+        if (!root) a.addAll(Arrays.asList("/usr/bin/setpriv", "--reuid=" + user, "--regid=users", "--init-groups"));
+        a.addAll(Arrays.asList("/usr/bin/env", "-i", "HOME=" + home, "USER=" + name, "LOGNAME=" + name,
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/bin", "TERM=" + term, "COLORTERM=truecolor",
-            "LANG=C.UTF-8", "TMPDIR=/tmp"));
+            "LANG=C.UTF-8", "TMPDIR=/tmp", "SHELL=/bin/bash"));
         a.addAll(Arrays.asList(guest));
         return a;
+    }
+
+    /** Valid names for new guest users (what useradd accepts, minus the corner cases). */
+    static boolean validUserName(String name) { return name.matches("[a-z_][a-z0-9_-]{0,31}") && !name.equals("root"); }
+
+    /** Login-capable guest users: root first, then regular accounts (uid 1000-59999) from /etc/passwd. */
+    List<String> users() {
+        List<String> users = new ArrayList<>();
+        users.add("root");
+        try {
+            for (String line : Files.readAllLines(new File(rootfs, "etc/passwd").toPath(), StandardCharsets.UTF_8)) {
+                String[] f = line.split(":", -1);
+                if (f.length < 7) continue;
+                try {
+                    int uid = Integer.parseInt(f[2]);
+                    if (uid >= 1000 && uid < 60000 && !f[6].endsWith("nologin") && !f[6].endsWith("false")) users.add(f[0]);
+                } catch (NumberFormatException ignored) { }
+            }
+        } catch (IOException ignored) { }
+        return users;
+    }
+
+    /**
+     * Creates an administrator (wheel, sudo) through user-add.sh. The password goes through a
+     * private file in the guest's /tmp, not the command line; the script deletes it.
+     */
+    int addUser(String name, String password, Consumer<String> output) throws IOException, InterruptedException {
+        installGuestAssets();
+        File secret = new File(rootfs, "tmp/archdroid-new-password");
+        Files.deleteIfExists(secret.toPath());
+        Files.write(secret.toPath(), password.getBytes(StandardCharsets.UTF_8));
+        secret.setReadable(false, false); secret.setReadable(true, true);
+        try {
+            return run(output, "/bin/bash", "/usr/local/lib/archdroid/user-add.sh", name, "/tmp/archdroid-new-password");
+        } finally {
+            Files.deleteIfExists(secret.toPath());
+        }
     }
 
     /** Runs a guest command without a terminal; every merged stdout/stderr line goes to {@code output}. */
@@ -119,9 +176,12 @@ final class ArchRuntime {
     }
 
     /** Starts a guest process without a terminal; stderr is merged into stdout, stdin is closed. */
-    Process start(String... guest) throws IOException {
+    Process start(String... guest) throws IOException { return startAs(null, guest); }
+
+    /** As {@link #start(String...)}, as guest user {@code user} (null = root). */
+    Process startAs(String user, String... guest) throws IOException {
         prepareHost();
-        ProcessBuilder builder = new ProcessBuilder(command("dumb", guest)).redirectErrorStream(true).directory(files);
+        ProcessBuilder builder = new ProcessBuilder(commandAs("dumb", user, guest)).redirectErrorStream(true).directory(files);
         builder.environment().clear();
         for (String entry : hostEnvironment()) {
             int equals = entry.indexOf('=');

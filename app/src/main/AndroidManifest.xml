@@ -4,8 +4,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Microphone for the guest (AudioBridge), asked from the "Audio e fotocamera" screen. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- usesCleartextTraffic: os.archlinuxarm.org serves the rootfs over HTTP only; integrity is checked with its MD5. -->
-    <queries><package android:name="com.termux.x11" /></queries>
     <application android:label="ArchDroid" android:icon="@drawable/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false"
         android:usesCleartextTraffic="true" android:supportsRtl="true">
@@ -17,7 +19,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <service android:name=".ArchService" android:exported="false" android:foregroundServiceType="specialUse">
+        <service android:name=".ArchService" android:exported="false" android:foregroundServiceType="specialUse|microphone">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the user's interactive Linux (PRoot) terminal session and its installer alive" />
         </service>

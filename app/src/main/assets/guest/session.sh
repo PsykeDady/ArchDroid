@@ -1,95 +1,147 @@
 #!/bin/bash
 # ArchDroid guest session, started inside a private dbus-run-session.
-# KWin Wayland runs nested in the Android-side X server (DISPLAY=:1) and
-# composites in software; Plasma clients are native Wayland.
-set -uo pipefail
-# Verified baseline (docs/display-geometry-progress.md): the KWin output must be
-# exactly the X root offered by Termux:X11 (3000x1652 on the ROD2-W09) at scale 1.
-# The size is read from the live display instead of being hard-coded.
+#
+#   Plasma (Wayland clients) -> kwin_wayland (official, nested Wayland backend,
+#   OpenGL on Mesa llvmpipe via udmabuf-shim) -> archdroid-display (host compositor)
+#   -> Android app (DisplayView, Unix socket /tmp/archdroid-run/display.sock)
+#
 # ARCHDROID_SCALE comes from the app panel ("Scala desktop"); fractional allowed.
-scale=${ARCHDROID_SCALE:-1}
-[[ $scale =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v s="$scale" 'BEGIN {exit !(s >= 1 && s <= 3)}' || scale=1
-export DISPLAY=:1 XDG_RUNTIME_DIR=/tmp/archdroid-run
+# The nested KWin takes its scale from the host (fractional-scale-v1). A scale chosen
+# in Plasma's display settings reaches the host through kwin-hooks.so and the control
+# socket; the host applies it live and reports it to the app, which keeps it.
+set -uo pipefail
+# Runs as the user chosen in the app (setpriv inside PRoot) or as root.
+scale=${ARCHDROID_SCALE:-2}
+[[ $scale =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v s="$scale" 'BEGIN {exit !(s >= 1 && s <= 3)}' || scale=2
+export XDG_RUNTIME_DIR=/tmp/archdroid-run
 export LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_TO_CONSOLE=1
-export KWIN_COMPOSE=Q LIBGL_ALWAYS_SOFTWARE=true GALLIUM_DRIVER=softpipe QT_QUICK_BACKEND=software
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6
-export LD_PRELOAD=/usr/local/lib/archdroid/udev-nested.so
+# Clients draw on the CPU (Qt Quick software renderer, shm buffers): cheaper than llvmpipe per client.
+export QT_QUICK_BACKEND=software
+lib=/usr/local/lib/archdroid
 rm -rf "$XDG_RUNTIME_DIR"
 mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
-cd /root
-# Until the Termux:X11 Activity attaches, the root is a 1280x1024 placeholder.
-for ((n = 0; n < 40; n++)); do
-    geometry=$(xdpyinfo 2>/dev/null | awk '/dimensions:/ {print $2; exit}')
-    [[ $geometry =~ ^[0-9]+x[0-9]+$ && $geometry != 1280x1024 ]] && break
-    sleep 0.5
+cd "$HOME"
+run=$XDG_RUNTIME_DIR
+pids=()
+trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
+fail() { echo "ERROR: $1"; [[ -n ${2:-} ]] && tail -30 "$2"; exit "${3:-10}"; }
+
+# Assets are recopied on every start; only changed sources are rebuilt.
+bash "$lib/build-native.sh" >"$run/build.log" 2>&1 || fail "native helpers do not build" "$run/build.log" 13
+
+ARCHDROID_SCALE=$scale ARCHDROID_DISPLAY_SOCKET=$run/display.sock ARCHDROID_CONTROL_SOCKET=$run/control.sock \
+    ARCHDROID_SCALE_FILE=$run/scale \
+    ARCHDROID_HOST_DISPLAY=archdroid-host \
+    "$lib/archdroid-display" >"$run/display.log" 2>&1 &
+pids+=($!)
+for ((n = 0; n < 50; n++)); do
+    [[ -S $run/archdroid-host && -S $run/display.sock ]] && break
+    kill -0 "${pids[0]}" 2>/dev/null || fail "archdroid-display exited" "$run/display.log" 14
+    sleep 0.2
 done
-[[ $geometry =~ ^[0-9]+x[0-9]+$ ]] || { echo "ERROR: X display :1 unavailable"; exit 10; }
-width=${geometry%x*} height=${geometry#*x}
-# KWin sizes the X11 window as logical size * scale: pass the logical size.
-logical_w=$(awk -v v="$width" -v s="$scale" 'BEGIN {printf "%d", v / s + 0.5}')
-logical_h=$(awk -v v="$height" -v s="$scale" 'BEGIN {printf "%d", v / s + 0.5}')
-echo "X11 screen ${width}x${height}, scale $scale, logical ${logical_w}x${logical_h}"
-export WAYLAND_DISPLAY=wayland-0
-# KWin 6.7 ignores --scale: the output scale comes from kwinoutputconfig.json
-# (written by Plasma's display settings, kscreen) or from a DPI guess (= 1 here,
-# no physical size) when nothing is saved (OutputConfigurationStore::chooseScale).
-# The app's scale seeds a missing config and overrides it only right after it
-# was changed in the app panel (ARCHDROID_SCALE_FORCE=1).
-cfg=/root/.config/kwinoutputconfig.json
-mkdir -p /root/.config
-if [[ -s $cfg ]] && grep -q '"scale"' "$cfg"; then
-    [[ ${ARCHDROID_SCALE_FORCE:-0} == 1 ]] && sed -i -E "s/(\"scale\": *)[0-9.]+/\1$scale/" "$cfg"
-else
-    printf '[{"name": "outputs", "data": [{"connectorName": "X11-0", "scale": %s}]}]\n' "$scale" >"$cfg"
-fi
-echo "KWin output scale: $(grep -o '"scale": *[0-9.]*' "$cfg" | head -1)"
-# Follow X root resizes (rotation): no window manager on :1 resizes KWin's window.
-lib=/usr/local/lib/archdroid
-# Assets are recopied on every start, so rebuild only when the source changed.
-if [[ ! -x $lib/archdroid-fit ]] || ! cmp -s "$lib/archdroid-fit.c" "$lib/archdroid-fit.built.c"; then
-    if gcc -O2 -o "$lib/archdroid-fit" "$lib/archdroid-fit.c" -lX11; then
-        cp "$lib/archdroid-fit.c" "$lib/archdroid-fit.built.c"
-    else
-        echo "WARNING: archdroid-fit build failed"
-    fi
-fi
-# Diagnostic: `touch /root/.archdroid-gdb` (gdb installed) logs a backtrace on crash.
+[[ -S $run/archdroid-host ]] || fail "archdroid-display socket not ready" "$run/display.log" 14
+echo "archdroid-display: ACTIVE (scale $scale)"
+
+# Diagnostic: `touch ~/.archdroid-gdb` (gdb installed) logs a backtrace on crash.
 debugger=()
-if [[ -e /root/.archdroid-gdb ]] && command -v gdb >/dev/null; then
+if [[ -e $HOME/.archdroid-gdb ]] && command -v gdb >/dev/null; then
     debugger=(gdb -q -batch -ex "set debuginfod enabled off" -ex "handle SIGPIPE nostop noprint" -ex run -ex "bt 30" --args)
 fi
-"${debugger[@]}" kwin_wayland --x11-display=:1 --socket="$WAYLAND_DISPLAY" --width="$logical_w" --height="$logical_h" \
-    --scale="$scale" --no-lockscreen >"$XDG_RUNTIME_DIR/kwin.log" 2>&1 &
+xwayland=()
+command -v Xwayland >/dev/null && xwayland=(--xwayland)
+WAYLAND_DISPLAY=archdroid-host ARCHDROID_CONTROL_SOCKET=$run/control.sock ARCHDROID_SCALE_FILE=$run/scale \
+    LD_PRELOAD="$lib/udmabuf-shim.so:$lib/kwin-hooks.so:$lib/udev-nested.so" \
+    "${debugger[@]}" kwin_wayland --wayland-display=archdroid-host --socket=wayland-0 --scale="$scale" \
+    --no-lockscreen "${xwayland[@]}" >"$run/kwin.log" 2>&1 &
 kwin_pid=$!
-fit_pid=
-[[ -x $lib/archdroid-fit ]] && { "$lib/archdroid-fit" >"$XDG_RUNTIME_DIR/fit.log" 2>&1 & fit_pid=$!; }
-trap 'kill "$kwin_pid" $fit_pid 2>/dev/null || true' EXIT
+pids+=($kwin_pid)
+export WAYLAND_DISPLAY=wayland-0 LD_PRELOAD=$lib/udev-nested.so
 ready=0
-for ((n = 0; n < 60; n++)); do
-    kill -0 "$kwin_pid" 2>/dev/null || { echo "ERROR: kwin_wayland exited"; tail -30 "$XDG_RUNTIME_DIR/kwin.log"; exit 11; }
+for ((n = 0; n < 90; n++)); do
+    kill -0 "$kwin_pid" 2>/dev/null || fail "kwin_wayland exited" "$run/kwin.log" 11
     if timeout 3 wayland-info >/dev/null 2>&1; then ready=1; break; fi
     sleep 1
 done
-((ready)) || { echo "ERROR: KWin Wayland socket not ready"; tail -30 "$XDG_RUNTIME_DIR/kwin.log"; exit 12; }
+((ready)) || fail "KWin Wayland socket not ready" "$run/kwin.log" 12
+grep -m1 -i "compositing" "$run/kwin.log" || true
 echo "KWin Wayland: ACTIVE"
 export QT_QPA_PLATFORM=wayland
-dbus-update-activation-environment DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP QT_QPA_PLATFORM \
-    LD_PRELOAD LIBGL_ALWAYS_SOFTWARE GALLIUM_DRIVER QT_QUICK_BACKEND
-/usr/lib/kactivitymanagerd >"$XDG_RUNTIME_DIR/activities.log" 2>&1 &
+# Browsers and other per-login settings (also for terminals: /etc/profile.d).
+cp "$lib/archdroid-env.sh" /etc/profile.d/archdroid.sh
+. /etc/profile.d/archdroid.sh
+
+# Battery: private system bus + archdroid-upower (Solid -> Plasma battery applet), fed by
+# the app's /tmp/archdroid-battery. Optional: the desktop starts without it.
+mkdir -p /run/dbus
+rm -f /run/dbus/system_bus_socket
+dbus-daemon --config-file="$lib/archdroid-system-bus.conf" --nofork --nopidfile >"$run/system-bus.log" 2>&1 &
+pids+=($!)
+for ((n = 0; n < 25; n++)); do [[ -S /run/dbus/system_bus_socket ]] && break; sleep 0.2; done
+if [[ -S /run/dbus/system_bus_socket ]]; then
+    ARCHDROID_BATTERY_FILE=/tmp/archdroid-battery "$lib/archdroid-upower" >"$run/upower.log" 2>&1 &
+    pids+=($!)
+else
+    echo "WARNING: system bus not started, no battery in Plasma"; tail -5 "$run/system-bus.log"
+fi
+# PowerDevil: Plasma's battery applet appears only once org.kde.Solid.PowerManagement is on
+# the session bus. Android owns screen sleep and there is no logind, so its idle and
+# critical-battery actions start disabled (written once: Plasma's settings may change it).
+if [[ ! -e $HOME/.config/powerdevilrc ]]; then
+    mkdir -p "$HOME/.config"
+    {
+        for profile in AC Battery LowBattery; do
+            printf '[%s][Display]\nDimDisplayWhenIdle=false\nTurnOffDisplayWhenIdle=false\n\n' "$profile"
+            printf '[%s][SuspendAndShutdown]\nAutoSuspendAction=0\n\n' "$profile"
+        done
+        printf '[BatteryManagement]\nBatteryCriticalAction=0\n'
+    } >"$HOME/.config/powerdevilrc"
+fi
+if [[ -x /usr/lib/org_kde_powerdevil ]]; then
+    /usr/lib/org_kde_powerdevil >"$run/powerdevil.log" 2>&1 &
+    pids+=($!)
+fi
+# Sound: PipeWire with two FIFOs served by the app (archdroid-audio.conf, AudioBridge.java):
+# "Android" speaker sink and "Microfono Android" source. pipewire-pulse serves Plasma's
+# volume applet and PulseAudio clients. Optional: the desktop starts without it.
+if command -v pipewire >/dev/null && command -v wireplumber >/dev/null; then
+    mkdir -p /etc/pipewire/pipewire.conf.d
+    cp "$lib/archdroid-audio.conf" /etc/pipewire/pipewire.conf.d/50-archdroid.conf
+    pipewire >"$run/pipewire.log" 2>&1 &
+    pids+=($!)
+    for ((n = 0; n < 25; n++)); do [[ -S $run/pipewire-0 ]] && break; sleep 0.2; done
+    if [[ -S $run/pipewire-0 ]]; then
+        wireplumber >"$run/wireplumber.log" 2>&1 &
+        pids+=($!)
+        if command -v pipewire-pulse >/dev/null; then
+            pipewire-pulse >"$run/pipewire-pulse.log" 2>&1 &
+            pids+=($!)
+        fi
+    else
+        echo "WARNING: PipeWire not started, no sound"; tail -5 "$run/pipewire.log"
+    fi
+fi
+dbus-update-activation-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
+    QT_QPA_PLATFORM QT_QUICK_BACKEND LD_PRELOAD KDE_FULL_SESSION KDE_SESSION_VERSION \
+    MOZ_SHM_NO_SEALS MOZ_DISABLE_CONTENT_SANDBOX MOZ_DISABLE_GMP_SANDBOX MOZ_DISABLE_RDD_SANDBOX \
+    MOZ_DISABLE_SOCKET_PROCESS_SANDBOX MOZ_DISABLE_UTILITY_SANDBOX QTWEBENGINE_DISABLE_SANDBOX
+/usr/lib/kactivitymanagerd >"$run/activities.log" 2>&1 &
+pids+=($!)
 owned() {
     dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
         org.freedesktop.DBus.NameHasOwner string:"$1" 2>/dev/null | grep -q 'boolean true'
 }
 for ((n = 0; n < 30; n++)); do owned org.kde.ActivityManager && break; sleep 1; done
 owned org.kde.ActivityManager || echo "WARNING: ActivityManager not registered"
-plasmashell >"$XDG_RUNTIME_DIR/plasmashell.log" 2>&1 &
-for ((n = 0; n < 90; n++)); do owned org.kde.plasmashell && break; sleep 1; done
+plasmashell >"$run/plasmashell.log" 2>&1 &
+pids+=($!)
+for ((n = 0; n < 150; n++)); do owned org.kde.plasmashell && break; sleep 1; done
 if owned org.kde.plasmashell; then
     echo "plasmashell: ACTIVE"
-    date +%s >"$XDG_RUNTIME_DIR/ready"
+    date +%s >"$run/ready"
 else
-    echo "ERROR: plasmashell not registered"; tail -30 "$XDG_RUNTIME_DIR/plasmashell.log"
+    echo "ERROR: plasmashell not registered"; tail -30 "$run/plasmashell.log"
 fi
 wait "$kwin_pid"
 echo "kwin_wayland exited with $?"
