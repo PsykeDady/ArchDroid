@@ -12,3 +12,6 @@ if [ -n "${HOME:-}" ] && [ -w "$HOME" ]; then
     grep -qx -- --no-sandbox "$HOME/.config/chromium-flags.conf" 2>/dev/null ||
         echo --no-sandbox >>"$HOME/.config/chromium-flags.conf"
 fi
+# Vulkan on the Adreno (Turnip, gpu-setup.sh): Mesa's direct-to-window presentation crashes
+# here (SIGBUS in its blit setup); presenting through shared memory works (vkcube, vkmark).
+export MESA_VK_WSI_DEBUG=sw

@@ -7,6 +7,9 @@
     <!-- Microphone for the guest (AudioBridge), asked from the "Audio e fotocamera" screen. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- usesCleartextTraffic: os.archlinuxarm.org serves the rootfs over HTTP only; integrity is checked with its MD5. -->
     <application android:label="ArchDroid" android:icon="@drawable/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false"
@@ -19,7 +22,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <service android:name=".ArchService" android:exported="false" android:foregroundServiceType="specialUse|microphone">
+        <service android:name=".ArchService" android:exported="false" android:foregroundServiceType="specialUse|microphone|camera">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the user's interactive Linux (PRoot) terminal session and its installer alive" />
         </service>

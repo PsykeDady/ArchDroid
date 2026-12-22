@@ -170,6 +170,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
     @Override public void onBackPressed() {
         if (wantTerminal) { wantTerminal = false; wantPanel = true; terminal = null; render(); }
         else if (desktopView != null) { wantPanel = true; render(); }
+        else if (wantPanel) { wantPanel = false; render(); }
         else super.onBackPressed();
     }
 
@@ -184,43 +185,34 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
     /** Shown whenever the desktop is not running: pick the guest user Plasma runs as. */
     private void showLogin() {
         clearScreen();
-        int pad = dp(20);
-        TextView title = new TextView(this);
-        title.setText("ArchDroid — Accesso");
-        title.setTextSize(24);
-        title.setTextColor(Color.WHITE);
-        title.setPadding(pad, pad, pad, dp(8));
-        root.addView(title);
+        LinearLayout col = column();
+        col.addView(heading("ArchDroid", "Accesso a KDE Plasma"));
         java.util.List<String> users = service.runtime().users();
-        TextView hint = new TextView(this);
-        String text = "Scegli l'utente con cui avviare KDE Plasma.";
-        if (users.size() == 1) text += "\nNon c'è ancora un utente normale: creane uno (amministratore con sudo).";
-        if (service.desktop() == ArchService.Desktop.FAILED) text += "\n\nUltimo avvio fallito: " + service.desktopMessage();
-        hint.setText(text);
-        hint.setTextSize(16);
-        hint.setTextColor(Color.LTGRAY);
-        hint.setPadding(pad, 0, pad, dp(12));
-        root.addView(hint);
+        if (service.desktop() == ArchService.Desktop.FAILED)
+            col.addView(callout("Ultimo avvio fallito: " + service.desktopMessage(), COLOR_ERROR), blockParams(12));
+        col.addView(label("Scegli l'utente"));
         loginUsers = new RadioGroup(this);
-        loginUsers.setPadding(pad, 0, pad, dp(12));
+        loginUsers.setPadding(0, dp(4), 0, dp(8));
         String chosen = service.user();
         if (chosen == null) chosen = users.size() > 1 ? users.get(1) : "root";
         for (int i = 0; i < users.size(); i++) {
             RadioButton option = new RadioButton(this);
             option.setId(View.generateViewId());
             option.setTag(users.get(i));
-            option.setText(users.get(i).equals("root") ? "root (amministratore di sistema, sconsigliato per il desktop)" : users.get(i));
+            option.setText(users.get(i).equals("root") ? "root  ·  amministratore di sistema, sconsigliato per il desktop" : users.get(i));
             option.setTextSize(18);
             option.setTextColor(Color.WHITE);
+            option.setButtonTintList(android.content.res.ColorStateList.valueOf(COLOR_ACCENT));
+            option.setPadding(dp(8), dp(10), 0, dp(10));
             loginUsers.addView(option);
             if (users.get(i).equals(chosen)) loginUsers.check(option.getId());
         }
-        root.addView(loginUsers);
-        LinearLayout.LayoutParams wrap = new LinearLayout.LayoutParams(dp(280), ViewGroup.LayoutParams.WRAP_CONTENT);
-        wrap.leftMargin = pad;
-        Button enter = new Button(this);
-        enter.setText("Entra");
-        enter.setAllCaps(false);
+        col.addView(loginUsers);
+        if (users.size() == 1)
+            col.addView(callout("Non c'è ancora un utente normale: creane uno con \"Nuovo utente…\" (sarà amministratore con sudo).", COLOR_WARN), blockParams(12));
+        col.addView(callout("Prima di entrare apri il Pannello di controllo per le configurazioni più importanti: "
+            + "scala del desktop e permessi per audio e fotocamera.", COLOR_ACCENT), blockParams(20));
+        Button enter = button("Entra", true);
         enter.setOnClickListener(view -> {
             View checked = loginUsers.findViewById(loginUsers.getCheckedRadioButtonId());
             if (checked == null) return;
@@ -229,17 +221,15 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             service.startDesktop();
             render();
         });
-        root.addView(enter, wrap);
-        Button create = new Button(this);
-        create.setText("Nuovo utente…");
-        create.setAllCaps(false);
-        create.setOnClickListener(view -> newUser());
-        root.addView(create, wrap);
-        Button panel = new Button(this);
-        panel.setText("Pannello di controllo");
-        panel.setAllCaps(false);
+        col.addView(enter, blockParams(12));
+        Button panel = button("Pannello di controllo", false);
         panel.setOnClickListener(view -> { wantPanel = true; render(); });
-        root.addView(panel, wrap);
+        col.addView(panel, blockParams(12));
+        Button create = button("Nuovo utente…", false);
+        create.setOnClickListener(view -> newUser());
+        col.addView(create, blockParams(28));
+        col.addView(label("Gesti sul desktop"), blockParams(8));
+        col.addView(gestureHelp(), blockParams(12));
         ready("login");
     }
 
@@ -294,29 +284,27 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
     private void showPanel() {
         if (panelStatus == null) {
             clearScreen();
-            int pad = dp(20);
-            TextView title = new TextView(this);
-            title.setText("ArchDroid — KDE Plasma su Arch Linux ARM");
-            title.setTextSize(24);
-            title.setTextColor(Color.WHITE);
-            title.setPadding(pad, pad, pad, dp(8));
-            root.addView(title);
+            LinearLayout col = column();
+            col.addView(heading("Pannello di controllo", "KDE Plasma su Arch Linux ARM"));
+            col.addView(callout("Qui trovi le configurazioni di ArchDroid. Avvio, arresto e cambio utente si fanno dalla "
+                + "schermata di accesso (o con \"Esci\" in Plasma). Indietro: torna al desktop o all'accesso.", COLOR_ACCENT), blockParams(16));
             panelStatus = new TextView(this);
-            panelStatus.setTextSize(16);
-            panelStatus.setTextColor(Color.LTGRAY);
-            panelStatus.setPadding(pad, 0, pad, dp(12));
-            root.addView(panelStatus);
-            String[] labels = {"Apri desktop", "Riavvia desktop", "Arresta desktop", "Cambia utente", "Scala desktop", "Audio e fotocamera", "Terminale", "Stato del sistema", "Arresta tutto ed esci"};
-            for (String label : labels) {
-                Button button = new Button(this);
-                button.setText(label);
-                button.setAllCaps(false);
-                button.setOnClickListener(view -> {
+            panelStatus.setTextSize(14);
+            panelStatus.setTextColor(COLOR_MUTED);
+            panelStatus.setPadding(0, 0, 0, dp(8));
+            col.addView(panelStatus);
+            String[][] items = {
+                {"Scala desktop", "Dimensione di testi e finestre; si applica subito"},
+                {"Audio e fotocamera", "Permessi Android per microfono e fotocamera nel desktop"},
+                {"Terminale", "Shell di Arch Linux, senza desktop"},
+                {"Stato del sistema", "Diagnostica e log"},
+                {"Arresta tutto ed esci", "Chiude desktop, servizio e app"},
+            };
+            for (String[] item : items) {
+                String label = item[0];
+                View row = menuRow(label, item[1], label.startsWith("Arresta"));
+                row.setOnClickListener(view -> {
                     switch (label) {
-                        case "Apri desktop": wantPanel = false; render(); break;
-                        case "Riavvia desktop": service.stopDesktop(); wantPanel = false; startDesktopIfChosen(); break;
-                        case "Cambia utente": service.stopDesktop(); wantPanel = false; render(); break;
-                        case "Arresta desktop": wantPanel = true; service.stopDesktop(); break;
                         case "Scala desktop": chooseScale(); break;
                         case "Audio e fotocamera": showMedia(); break;
                         case "Terminale": wantTerminal = true; render(); break;
@@ -324,9 +312,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
                         default: quit();
                     }
                 });
-                LinearLayout.LayoutParams wrap = new LinearLayout.LayoutParams(dp(280), ViewGroup.LayoutParams.WRAP_CONTENT);
-                wrap.leftMargin = pad;
-                root.addView(button, wrap);
+                col.addView(row, blockParams(10));
             }
             ready("panel");
         }
@@ -368,12 +354,20 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             render();
             return;
         }
-        String text = "Desktop: " + service.desktop() + " — " + service.desktopMessage();
+        String state;
+        switch (service.desktop()) {
+            case RUNNING: state = "in esecuzione"; break;
+            case STARTING: state = "in avvio"; break;
+            case FAILED: state = "errore"; break;
+            default: state = "fermo";
+        }
+        String message = service.desktopMessage();
+        String text = "Desktop " + state + (message == null || message.isEmpty() ? "" : " · " + message);
         if (panelStatus != null) panelStatus.setText(text);
         if (desktopStatus != null) {
-            String hint = "\n\nIndietro: pannello di controllo · tocco con tre dita: tastiera";
+            String hint = "\n\nIndietro: pannello di controllo · 2 dita: clic destro / scorri · 3 dita: tastiera";
             if (service.desktop() == ArchService.Desktop.FAILED)
-                desktopStatus.setText("Errore del desktop: " + service.desktopMessage() + "\n\nPremi Indietro per il pannello (Riavvia desktop, Stato del sistema).");
+                desktopStatus.setText("Errore del desktop: " + service.desktopMessage() + "\n\nPremi Indietro per il pannello (Stato del sistema).");
             else desktopStatus.setText("Avvio di KDE Plasma...\n" + service.desktopMessage() + hint);
         }
     }
@@ -605,9 +599,9 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
 
     // ---- audio and camera permissions (guided) ----------------------------------------
 
-    private static final int REQUEST_MICROPHONE = 2;
+    private static final int REQUEST_MICROPHONE = 2, REQUEST_CAMERA = 3;
     private AlertDialog mediaDialog;
-    private boolean microphoneRefused;
+    private boolean microphoneRefused, cameraRefused;
 
     /** Explains what each Android permission gives the guest, with a button that asks for it. */
     private void showMedia() {
@@ -638,8 +632,25 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             action.setOnClickListener(v -> { service.setMicrophone(!on); showMedia(); });
         }
         box.addView(action);
-        section(box, "Fotocamera", "In sviluppo: arriverà allo stesso modo (permesso Android «Fotocamera», "
-            + "immagini passate a Linux come webcam).");
+        section(box, "Fotocamera", "Linux non può usare direttamente la fotocamera: la apre ArchDroid e passa "
+            + "le immagini a Linux come webcam «Fotocamera Android» (PipeWire: Kamoso, browser, OBS). "
+            + "La fotocamera si accende solo mentre un programma Linux la usa. Serve il permesso Android «Fotocamera».");
+        if (service.cameraPermitted()) {
+            note(box, "Permesso concesso: fotocamera disponibile per Linux. Per toglierla: Impostazioni → Autorizzazioni.");
+        } else {
+            Button cameraAction = new Button(this);
+            cameraAction.setAllCaps(false);
+            if (cameraRefused) {
+                cameraAction.setText("Apri le impostazioni di ArchDroid");
+                cameraAction.setOnClickListener(v -> startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", getPackageName(), null))));
+                note(box, "Il permesso è stato negato: abilitalo da Impostazioni → Autorizzazioni → Fotocamera.");
+            } else {
+                cameraAction.setText("Abilita permesso per la fotocamera");
+                cameraAction.setOnClickListener(v -> requestPermissions(new String[] {Manifest.permission.CAMERA}, REQUEST_CAMERA));
+            }
+            box.addView(cameraAction);
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
         mediaDialog = new AlertDialog.Builder(this).setTitle("Audio e fotocamera").setView(scroll)
@@ -665,11 +676,16 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code != REQUEST_MICROPHONE || service == null) return;
+        if ((code != REQUEST_MICROPHONE && code != REQUEST_CAMERA) || service == null) return;
         boolean granted = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
         // Refused without the rationale flag = "don't ask again": only the settings can grant it now.
-        microphoneRefused = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO);
-        if (granted) service.setMicrophone(true);
+        if (code == REQUEST_CAMERA) {
+            cameraRefused = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA);
+            if (granted) service.foregroundTypes();
+        } else {
+            microphoneRefused = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO);
+            if (granted) service.setMicrophone(true);
+        }
         if (mediaDialog != null && mediaDialog.isShowing()) showMedia();
     }
 
@@ -677,6 +693,156 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         super.onResume();
         // Back from the system settings: refresh what the permission screen shows.
         if (mediaDialog != null && mediaDialog.isShowing() && service != null) showMedia();
+    }
+
+    // ---- UI building blocks (login / panel) ------------------------------------
+
+    private static final int COLOR_ACCENT = 0xff1793d1; // Arch blue
+    private static final int COLOR_WARN = 0xffe0a030;
+    private static final int COLOR_ERROR = 0xffe05050;
+    private static final int COLOR_MUTED = 0xffa0a8b0;
+    private static final int COLOR_SURFACE = 0xff1e2328;
+
+    /** Scrollable column, centered and at most 720 dp wide (tablet landscape is very wide). */
+    private LinearLayout column() {
+        ScrollView scroll = new ScrollView(this);
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(24), dp(32), dp(24), dp(32));
+        int width = Math.min(getResources().getDisplayMetrics().widthPixels, dp(720));
+        frame.addView(col, new android.widget.FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+        scroll.addView(frame);
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return col;
+    }
+
+    private View heading(String title, String subtitle) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, 0, 0, dp(20));
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(30);
+        t.setTextColor(Color.WHITE);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        box.addView(t);
+        TextView sub = new TextView(this);
+        sub.setText(subtitle);
+        sub.setTextSize(16);
+        sub.setTextColor(COLOR_ACCENT);
+        box.addView(sub);
+        return box;
+    }
+
+    private TextView label(String text) {
+        TextView t = new TextView(this);
+        t.setText(text.toUpperCase(java.util.Locale.ROOT));
+        t.setTextSize(13);
+        t.setLetterSpacing(0.08f);
+        t.setTextColor(COLOR_MUTED);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    /** Highlighted note: tinted box with a colored stripe on the left. */
+    private View callout(String text, int color) {
+        LinearLayout box = new LinearLayout(this);
+        box.setBackground(rounded((color & 0x00ffffff) | 0x4d000000, 0));
+        View stripe = new View(this);
+        stripe.setBackgroundColor(color);
+        box.addView(stripe, new LinearLayout.LayoutParams(dp(5), ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(17);
+        t.setTextColor(Color.WHITE);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setPadding(dp(16), dp(14), dp(16), dp(14));
+        box.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        box.setClipToOutline(true);
+        return box;
+    }
+
+    private Button button(String text, boolean primary) {
+        Button b = new Button(this, null, 0, android.R.style.Widget_Material_Button_Borderless);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(17);
+        b.setTextColor(Color.WHITE);
+        b.setMinHeight(dp(56));
+        b.setBackground(ripple(primary ? COLOR_ACCENT : COLOR_SURFACE, primary ? 0 : 0xff3a4148));
+        return b;
+    }
+
+    /** Panel entry: title + one-line description, the whole row is clickable. */
+    private View menuRow(String title, String description, boolean danger) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(18), dp(14), dp(18), dp(14));
+        row.setBackground(ripple(COLOR_SURFACE, danger ? 0xff6a3030 : 0xff3a4148));
+        row.setClickable(true);
+        row.setFocusable(true);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(18);
+        t.setTextColor(danger ? COLOR_ERROR : Color.WHITE);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        row.addView(t);
+        TextView d = new TextView(this);
+        d.setText(description);
+        d.setTextSize(14);
+        d.setTextColor(COLOR_MUTED);
+        row.addView(d);
+        return row;
+    }
+
+    /** Desktop gestures (DisplayView): shown on the login screen, where there is time to read them. */
+    private View gestureHelp() {
+        String[][] rows = {
+            {"1 dito", "tocco = clic · trascina = sposta/seleziona · tieni premuto = menu"},
+            {"2 dita", "tocco = clic destro · trascina = scorri"},
+            {"3 dita", "tocco = mostra/nascondi la tastiera"},
+            {"Indietro", "dal desktop apre il Pannello di controllo"},
+        };
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(12), dp(18), dp(12));
+        box.setBackground(rounded(COLOR_SURFACE, 0xff3a4148));
+        for (String[] row : rows) {
+            LinearLayout line = new LinearLayout(this);
+            line.setPadding(0, dp(6), 0, dp(6));
+            TextView key = new TextView(this);
+            key.setText(row[0]);
+            key.setTextSize(16);
+            key.setTextColor(COLOR_ACCENT);
+            key.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            line.addView(key, new LinearLayout.LayoutParams(dp(110), ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView value = new TextView(this);
+            value.setText(row[1]);
+            value.setTextSize(16);
+            value.setTextColor(Color.WHITE);
+            line.addView(value, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            box.addView(line);
+        }
+        return box;
+    }
+
+    private LinearLayout.LayoutParams blockParams(int bottomDp) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = dp(bottomDp);
+        return params;
+    }
+
+    private android.graphics.drawable.GradientDrawable rounded(int fill, int stroke) {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(dp(12));
+        if (stroke != 0) shape.setStroke(dp(1), stroke);
+        return shape;
+    }
+
+    private android.graphics.drawable.Drawable ripple(int fill, int stroke) {
+        return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x40ffffff), rounded(fill, stroke), null);
     }
 
     private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density); }
@@ -701,7 +867,8 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
     @Override public boolean isTerminalViewSelected() { return true; }
     @Override public void copyModeChanged(boolean copyMode) { }
     @Override public boolean onKeyDown(int keyCode, KeyEvent event, TerminalSession session) { return false; }
-    @Override public boolean onKeyUp(int keyCode, KeyEvent event) { return false; }
+    // Same signature as Activity.onKeyUp: keep the default, or the Back key never reaches onBackPressed.
+    @Override public boolean onKeyUp(int keyCode, KeyEvent event) { return super.onKeyUp(keyCode, event); }
     @Override public boolean onLongPress(MotionEvent event) { return false; }
     @Override public boolean readControlKey() { return ctrl; }
     @Override public boolean readAltKey() { return alt; }

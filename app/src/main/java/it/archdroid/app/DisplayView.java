@@ -197,12 +197,26 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(event);
         int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) { gesture = GESTURE_NONE; firstDown = event.getEventTime(); }
         if (action == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() == 3) {
             // three-finger tap: soft keyboard (the touches are withdrawn from Plasma)
-            send("touch cancel");
+            if (gesture == GESTURE_NONE) send("touch cancel");
+            gesture = GESTURE_DONE;
             toggleKeyboard();
             return true;
         }
+        if (action == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() == 2 && gesture == GESTURE_NONE
+                && event.getEventTime() - firstDown < TWO_FINGER_WINDOW_MS) {
+            // Two fingers landing together: withdrawn from Plasma; tap = right click, drag = scroll.
+            send("touch cancel");
+            gesture = GESTURE_TWO;
+            gestureStart = event.getEventTime();
+            gestureMoved = false;
+            startX = lastX = (event.getX(0) + event.getX(1)) / 2;
+            startY = lastY = (event.getY(0) + event.getY(1)) / 2;
+            return true;
+        }
+        if (gesture != GESTURE_NONE) return twoFinger(event, action);
         int index = event.getActionIndex();
         switch (action) {
             case MotionEvent.ACTION_DOWN:
@@ -225,6 +239,44 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
                 return true;
         }
         send("touch frame");
+        return true;
+    }
+
+    private static final int GESTURE_NONE = 0, GESTURE_TWO = 1, GESTURE_DONE = 2;
+    private static final long TWO_FINGER_WINDOW_MS = 250, TAP_MAX_MS = 500;
+    private int gesture = GESTURE_NONE;
+    private long firstDown, gestureStart;
+    private boolean gestureMoved;
+    private float startX, startY, lastX, lastY;
+
+    /** Touches withdrawn from Plasma: two-finger tap → right click, two-finger drag → scroll wheel. */
+    private boolean twoFinger(MotionEvent event, int action) {
+        if (action == MotionEvent.ACTION_CANCEL) { gesture = GESTURE_NONE; return true; }
+        if (gesture == GESTURE_TWO && action == MotionEvent.ACTION_MOVE && event.getPointerCount() >= 2) {
+            float x = (event.getX(0) + event.getX(1)) / 2, y = (event.getY(0) + event.getY(1)) / 2;
+            float slop = 16 * getResources().getDisplayMetrics().density;
+            if (!gestureMoved && Math.hypot(x - startX, y - startY) > slop) {
+                gestureMoved = true;
+                lastX = x; lastY = y;
+                send("ptr move " + num(startX) + " " + num(startY));
+            }
+            if (gestureMoved) {
+                // Content follows the fingers (natural scrolling).
+                send("ptr axis " + num(lastX - x) + " " + num(lastY - y));
+                lastX = x; lastY = y;
+            }
+        } else if (action == MotionEvent.ACTION_POINTER_UP && gesture == GESTURE_TWO && !gestureMoved
+                && event.getEventTime() - gestureStart < TAP_MAX_MS) {
+            // first finger lifted: that ends the tap
+            send("ptr move " + num(startX) + " " + num(startY));
+            send("ptr button 273 1");
+            send("ptr button 273 0");
+            gesture = GESTURE_DONE;
+        } else if (action == MotionEvent.ACTION_POINTER_UP && gesture == GESTURE_TWO) {
+            gesture = GESTURE_DONE;
+        } else if (action == MotionEvent.ACTION_UP) {
+            gesture = GESTURE_NONE;
+        }
         return true;
     }
 
@@ -276,19 +328,16 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     /**
-     * Physical keyboards bypass the IME. Otherwise the IME may turn keys such as Backspace into
-     * edits of a dummy text buffer (lost) and hold letters back while it composes a word.
+     * Key events dispatched to the view (physical keyboards, injected keys) bypass the IME.
+     * Otherwise the IME may turn keys such as Backspace into edits of a dummy text buffer (lost),
+     * hold letters back while it composes a word, and swallow the release of Ctrl+key (the
+     * guest then repeats the key forever). The soft keyboard's own keys arrive through
+     * GuestInput, not here.
      */
     @Override public boolean dispatchKeyEventPreIme(KeyEvent event) {
-        if (!fromSoftKeyboard(event) && event.getAction() != KeyEvent.ACTION_MULTIPLE
+        if (event.getAction() != KeyEvent.ACTION_MULTIPLE
                 && key(event.getKeyCode(), event, event.getAction() == KeyEvent.ACTION_DOWN)) return true;
         return super.dispatchKeyEventPreIme(event);
-    }
-
-    private static boolean fromSoftKeyboard(KeyEvent event) {
-        if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) return true;
-        InputDevice device = event.getDevice();
-        return device == null || device.isVirtual();
     }
 
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) { return key(keyCode, event, true) || super.onKeyDown(keyCode, event); }

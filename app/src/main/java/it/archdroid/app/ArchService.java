@@ -46,12 +46,15 @@ public final class ArchService extends Service {
     /** Forwards terminal callbacks to the attached Activity, if any. */
     TerminalSessionClient delegate;
     private AudioBridge audio;
+    private CameraBridge cameraFront, cameraBack;
 
     @Override public void onCreate() {
         super.onCreate();
         runtime = new ArchRuntime(this);
         audio = new AudioBridge(this, new java.io.File(runtime.rootfs, "tmp/archdroid-run"));
         audio.setMicrophone(microphone());
+        cameraFront = new CameraBridge(this, new java.io.File(runtime.rootfs, "tmp/archdroid-run"), true);
+        cameraBack = new CameraBridge(this, new java.io.File(runtime.rootfs, "tmp/archdroid-run"), false);
         NotificationChannel channel = new NotificationChannel("session", "Sessione Arch Linux", NotificationManager.IMPORTANCE_LOW);
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
         wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ArchDroid:install");
@@ -262,7 +265,9 @@ public final class ArchService extends Service {
                 if (!ready.exists()) throw new java.io.IOException("Plasma non è diventato pronto in 3 minuti, vedi plasma.log");
                 desktopState(Desktop.RUNNING, "Plasma attivo");
                 audio.start();
-                if (microphone()) main.post(this::foregroundTypes);
+                cameraFront.start();
+                cameraBack.start();
+                if (microphone() || cameraPermitted()) main.post(this::foregroundTypes);
                 int code = session.waitFor();
                 if (run == generation) { stopProcesses(); desktopState(code == 0 ? Desktop.STOPPED : Desktop.FAILED, "sessione terminata, exit " + code); }
             } catch (Throwable problem) {
@@ -284,6 +289,9 @@ public final class ArchService extends Service {
 
     // ---- sound ---------------------------------------------------------------------------
 
+    /** Camera for Linux: on whenever CAMERA is granted; the Android camera opens only while a guest program uses it. */
+    boolean cameraPermitted() { return checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED; }
+
     boolean microphonePermitted() { return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED; }
 
     /** The user's switch "Microfono per Linux" (off by default), effective only with RECORD_AUDIO. */
@@ -301,9 +309,10 @@ public final class ArchService extends Service {
      * The foreground service also declares the microphone type while the guest may record,
      * so recording continues when the app is in the background (Android 14+ requirement).
      */
-    private void foregroundTypes() {
+    void foregroundTypes() {
         int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
         if (microphone()) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        if (cameraPermitted()) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
         try {
             startForeground(1, notification(desktop == Desktop.RUNNING ? "Desktop Plasma attivo" : "Pronto"), types);
         } catch (RuntimeException e) { // e.g. not allowed while the app is in the background
@@ -361,6 +370,8 @@ public final class ArchService extends Service {
 
     private synchronized void stopProcesses() {
         audio.stop();
+        cameraFront.stop();
+        cameraBack.stop();
         if (plasma != null) { plasma.destroy(); plasma = null; }
     }
 

@@ -44,6 +44,23 @@ done
 [[ -S $run/archdroid-host ]] || fail "archdroid-display socket not ready" "$run/display.log" 14
 echo "archdroid-display: ACTIVE (scale $scale)"
 
+# Browsers and other per-login settings, before KWin: programs it starts (global shortcuts)
+# need them too. Also for terminals through /etc/profile.d.
+cp "$lib/archdroid-env.sh" /etc/profile.d/archdroid.sh
+. /etc/profile.d/archdroid.sh
+# kwin-hooks.so gives kwin's children ARCHDROID_CHILD_PRELOAD; Xwayland, found through PATH,
+# gets kwin's full preload back from this wrapper (it renders on the same fake udmabuf device).
+kwin_preload="$lib/udmabuf-shim.so:$lib/kwin-hooks.so:$lib/udev-nested.so"
+mkdir -p "$lib/kwin-bin"
+printf '#!/bin/sh\nLD_PRELOAD="$ARCHDROID_XWAYLAND_PRELOAD" exec /usr/bin/Xwayland "$@"\n' >"$lib/kwin-bin/Xwayland"
+chmod 755 "$lib/kwin-bin/Xwayland"
+# Per-app exceptions to the session environment, found first through PATH (launchers, terminal).
+# Kamoso's viewfinder is qml6glsink: it needs Qt Quick on OpenGL, not the software renderer.
+mkdir -p "$lib/app-bin"
+printf '#!/bin/sh\nunset QT_QUICK_BACKEND\nexec /usr/bin/kamoso "$@"\n' >"$lib/app-bin/kamoso"
+chmod 755 "$lib/app-bin/kamoso"
+export PATH="$lib/app-bin:$PATH"
+
 # Diagnostic: `touch ~/.archdroid-gdb` (gdb installed) logs a backtrace on crash.
 debugger=()
 if [[ -e $HOME/.archdroid-gdb ]] && command -v gdb >/dev/null; then
@@ -52,7 +69,8 @@ fi
 xwayland=()
 command -v Xwayland >/dev/null && xwayland=(--xwayland)
 WAYLAND_DISPLAY=archdroid-host ARCHDROID_CONTROL_SOCKET=$run/control.sock ARCHDROID_SCALE_FILE=$run/scale \
-    LD_PRELOAD="$lib/udmabuf-shim.so:$lib/kwin-hooks.so:$lib/udev-nested.so" \
+    LD_PRELOAD="$kwin_preload" ARCHDROID_XWAYLAND_PRELOAD="$kwin_preload" \
+    ARCHDROID_CHILD_PRELOAD="$lib/udev-nested.so" PATH="$lib/kwin-bin:$PATH" \
     "${debugger[@]}" kwin_wayland --wayland-display=archdroid-host --socket=wayland-0 --scale="$scale" \
     --no-lockscreen "${xwayland[@]}" >"$run/kwin.log" 2>&1 &
 kwin_pid=$!
@@ -68,9 +86,6 @@ done
 grep -m1 -i "compositing" "$run/kwin.log" || true
 echo "KWin Wayland: ACTIVE"
 export QT_QPA_PLATFORM=wayland
-# Browsers and other per-login settings (also for terminals: /etc/profile.d).
-cp "$lib/archdroid-env.sh" /etc/profile.d/archdroid.sh
-. /etc/profile.d/archdroid.sh
 
 # Battery: private system bus + archdroid-upower (Solid -> Plasma battery applet), fed by
 # the app's /tmp/archdroid-battery. Optional: the desktop starts without it.
@@ -118,14 +133,25 @@ if command -v pipewire >/dev/null && command -v wireplumber >/dev/null; then
             pipewire-pulse >"$run/pipewire-pulse.log" 2>&1 &
             pids+=($!)
         fi
+        # Webcams: one node per Android camera, frames from the app (CameraBridge.java, same
+        # file names); each Android camera is open only while a program streams from its node.
+        if [[ -x $lib/archdroid-camera ]]; then
+            for cam in "front:Fotocamera frontale" "back:Fotocamera posteriore"; do
+                id=${cam%%:*}
+                ARCHDROID_CAMERA_FIFO=$run/camera-$id-in ARCHDROID_CAMERA_STATE=$run/camera-$id-state \
+                    ARCHDROID_CAMERA_NAME=archdroid-camera-$id ARCHDROID_CAMERA_DESCRIPTION="${cam#*:}" \
+                    "$lib/archdroid-camera" >"$run/camera-$id.log" 2>&1 &
+                pids+=($!)
+            done
+        fi
     else
         echo "WARNING: PipeWire not started, no sound"; tail -5 "$run/pipewire.log"
     fi
 fi
-dbus-update-activation-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
+dbus-update-activation-environment PATH WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
     QT_QPA_PLATFORM QT_QUICK_BACKEND LD_PRELOAD KDE_FULL_SESSION KDE_SESSION_VERSION \
     MOZ_SHM_NO_SEALS MOZ_DISABLE_CONTENT_SANDBOX MOZ_DISABLE_GMP_SANDBOX MOZ_DISABLE_RDD_SANDBOX \
-    MOZ_DISABLE_SOCKET_PROCESS_SANDBOX MOZ_DISABLE_UTILITY_SANDBOX QTWEBENGINE_DISABLE_SANDBOX
+    MOZ_DISABLE_SOCKET_PROCESS_SANDBOX MOZ_DISABLE_UTILITY_SANDBOX QTWEBENGINE_DISABLE_SANDBOX MESA_VK_WSI_DEBUG
 /usr/lib/kactivitymanagerd >"$run/activities.log" 2>&1 &
 pids+=($!)
 owned() {

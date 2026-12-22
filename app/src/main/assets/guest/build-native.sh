@@ -6,6 +6,7 @@
 #   udev-nested.so     udev monitor fallback for PRoot
 #   kwin-hooks.so      glFinish before commits, Plasma display-settings scale -> host
 #   archdroid-upower   org.freedesktop.UPower on the private system bus (Android battery)
+#   archdroid-camera   PipeWire "Fotocamera Android" node fed by the app (CameraBridge.java)
 set -euo pipefail
 lib=/usr/local/lib/archdroid
 build=$lib/build
@@ -46,6 +47,13 @@ if changed "$lib/archdroid-upower" "$lib/archdroid-upower.c"; then
     mv "$lib/archdroid-upower.new" "$lib/archdroid-upower"
     commit "$lib/archdroid-upower"
     echo "built archdroid-upower"
+fi
+if [[ -d /usr/include/pipewire-0.3 ]] && changed "$lib/archdroid-camera" "$lib/archdroid-camera.c"; then
+    gcc -O2 -Wall -I/usr/include/pipewire-0.3 -I/usr/include/spa-0.2 -D_REENTRANT \
+        -o "$lib/archdroid-camera.new" "$lib/archdroid-camera.c" -lpipewire-0.3 -lpthread
+    mv "$lib/archdroid-camera.new" "$lib/archdroid-camera"
+    commit "$lib/archdroid-camera"
+    echo "built archdroid-camera"
 fi
 
 xml=(

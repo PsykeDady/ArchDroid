@@ -37,9 +37,9 @@ final class ArchRuntime {
     boolean installed() { return marker.isFile() && new File(rootfs, "usr/bin/bash").exists(); }
     /**
      * Revision of desktop-setup.sh's package set, stored in {@link #desktopMarker}. Raising it
-     * makes existing installs rerun the desktop stage (2 = kscreen, 3 = powerdevil, 4 = sudo, 5 = pipewire + plasma-pa).
+     * makes existing installs rerun the desktop stage (2 = kscreen, 3 = powerdevil, 4 = sudo, 5 = pipewire + plasma-pa, 6 = camera + Turnip GPU).
      */
-    static final String DESKTOP_SETUP = "5";
+    static final String DESKTOP_SETUP = "6";
 
     boolean desktopInstalled() {
         if (!installed() || !new File(rootfs, "usr/bin/kwin_wayland").exists()) return false;

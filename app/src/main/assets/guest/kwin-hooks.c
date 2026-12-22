@@ -264,3 +264,14 @@ void wl_resource_set_implementation(struct wl_resource *resource, const void *im
     }
     real(resource, implementation, data, destroy);
 }
+
+/* KWin starts programs itself (global shortcuts, Xwayland): they inherited this library and
+ * udmabuf-shim through LD_PRELOAD, and a Vulkan client (vkmark) crashed in it. The dynamic
+ * loader has already read LD_PRELOAD for kwin, so hand children the session's preload instead;
+ * the Xwayland wrapper session.sh puts first in kwin's PATH restores the full set for it. */
+__attribute__((constructor)) static void archdroid_child_preload(void)
+{
+    const char *child = getenv("ARCHDROID_CHILD_PRELOAD");
+    if (child)
+        setenv("LD_PRELOAD", child, 1);
+}

@@ -17,7 +17,11 @@ if grep -q '^\[archdroid-plasma\]' "$conf" && [[ -f $conf.archdroid-orig ]]; the
 fi
 wanted=(
     kwin plasma-workspace plasma-desktop kscreen powerdevil upower sudo pipewire pipewire-pulse wireplumber plasma-pa konsole breeze xkeyboard-config xorg-xwayland
-    wayland-utils wayland-protocols ttf-dejavu noto-fonts gcc dolphin kate
+    wayland-utils wayland-protocols ttf-dejavu noto-fonts gcc dolphin kate gst-plugin-pipewire curl
+    vulkan-icd-loader vulkan-tools mesa-utils
+    # Turnip (gpu-setup.sh) build dependencies
+    meson ninja python-mako python-packaging python-yaml bison flex pkgconf glslang spirv-tools
+    libdrm libxshmfence libxrandr xcb-util-keysyms
 )
 # -yy: the mirror redirector may hand out a stale database (downloads then fail with
 # 404), so always refetch it. -u: the whole system moves together (no partial upgrades).
@@ -41,6 +45,8 @@ chmod 440 /etc/sudoers.d/10-archdroid-wheel
 # PRoot does not emulate setgroups(): sudo must read the user's groups from /etc/group.
 grep -q '^Set group_source' /etc/sudo.conf 2>/dev/null || echo 'Set group_source dynamic' >>/etc/sudo.conf
 bash "$lib/build-native.sh"
+# GPU (Vulkan on the Adreno, OpenGL through Zink): optional, the desktop works without it.
+bash "$lib/gpu-setup.sh" || echo "WARNING: GPU driver not built (software rendering only), see the lines above"
 pacman -Q kwin plasma-workspace plasma-desktop kscreen powerdevil sudo pipewire-pulse plasma-pa konsole qt6-base mesa
 version=$(pacman -Q kwin | awk '{print $2}')
 if [[ $(vercmp "$version" 6.8) -lt 0 ]]; then
