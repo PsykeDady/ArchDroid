@@ -47,6 +47,11 @@ echo "archdroid-display: ACTIVE (scale $scale)"
 # Browsers and other per-login settings, before KWin: programs it starts (global shortcuts)
 # need them too. Also for terminals through /etc/profile.d.
 cp "$lib/archdroid-env.sh" /etc/profile.d/archdroid.sh
+# Language (after archdroid-display, whose protocol needs "." decimals): generate the chosen
+# locale if missing; archdroid.sh below then keeps these values.
+eval "$(bash "$lib/archdroid-locale.sh" --generate 2>"$run/locale.log")"
+cat "$run/locale.log"
+echo "Language: LANG=$LANG LANGUAGE=${LANGUAGE:-}"
 . /etc/profile.d/archdroid.sh
 # kwin-hooks.so gives kwin's children ARCHDROID_CHILD_PRELOAD; Xwayland, found through PATH,
 # gets kwin's full preload back from this wrapper (it renders on the same fake udmabuf device).
@@ -151,7 +156,8 @@ fi
 dbus-update-activation-environment PATH WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
     QT_QPA_PLATFORM QT_QUICK_BACKEND LD_PRELOAD KDE_FULL_SESSION KDE_SESSION_VERSION \
     MOZ_SHM_NO_SEALS MOZ_DISABLE_CONTENT_SANDBOX MOZ_DISABLE_GMP_SANDBOX MOZ_DISABLE_RDD_SANDBOX \
-    MOZ_DISABLE_SOCKET_PROCESS_SANDBOX MOZ_DISABLE_UTILITY_SANDBOX QTWEBENGINE_DISABLE_SANDBOX MESA_VK_WSI_DEBUG
+    MOZ_DISABLE_SOCKET_PROCESS_SANDBOX MOZ_DISABLE_UTILITY_SANDBOX QTWEBENGINE_DISABLE_SANDBOX MESA_VK_WSI_DEBUG \
+    $(compgen -e | grep -E '^(LANG|LANGUAGE|LC_[A-Z]+)$')
 /usr/lib/kactivitymanagerd >"$run/activities.log" 2>&1 &
 pids+=($!)
 owned() {

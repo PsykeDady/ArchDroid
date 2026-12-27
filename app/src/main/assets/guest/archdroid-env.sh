@@ -15,3 +15,7 @@ fi
 # Vulkan on the Adreno (Turnip, gpu-setup.sh): Mesa's direct-to-window presentation crashes
 # here (SIGBUS in its blit setup); presenting through shared memory works (vkcube, vkmark).
 export MESA_VK_WSI_DEBUG=sw
+# Language: the app starts everything with LANG=C.UTF-8; replace it with the user's choice.
+if [ "${LANG:-C.UTF-8}" = C.UTF-8 ] && [ -r /usr/local/lib/archdroid/archdroid-locale.sh ]; then
+    eval "$(bash /usr/local/lib/archdroid/archdroid-locale.sh 2>/dev/null)"
+fi

@@ -17,7 +17,7 @@ if grep -q '^\[archdroid-plasma\]' "$conf" && [[ -f $conf.archdroid-orig ]]; the
 fi
 wanted=(
     kwin plasma-workspace plasma-desktop kscreen powerdevil upower sudo pipewire pipewire-pulse wireplumber plasma-pa konsole breeze xkeyboard-config xorg-xwayland
-    wayland-utils wayland-protocols ttf-dejavu noto-fonts gcc dolphin kate gst-plugin-pipewire curl
+    wayland-utils wayland-protocols ttf-dejavu noto-fonts gcc dolphin kate gst-plugin-pipewire curl inetutils
     vulkan-icd-loader vulkan-tools mesa-utils
     # Turnip (gpu-setup.sh) build dependencies
     meson ninja python-mako python-packaging python-yaml bison flex pkgconf glslang spirv-tools

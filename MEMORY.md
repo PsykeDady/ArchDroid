@@ -1,6 +1,6 @@
 # ArchDroid — AI operational memory
 
-Updated 2026-12-17. Rules: `AGENTS.md` (no Git writes by agents, ever).
+Updated 2026-12-22. Rules: `AGENTS.md` (no Git writes by agents, ever).
 After reading: wait for explicit operator instructions; do not resume builds/ADB on your own.
 Shell: zsh on host; use `export ANDROID_SERIAL=AFAGBB4C09003033` + bash scripts (`device.sh` needs bash).
 
@@ -89,6 +89,31 @@ Reported: some keys dead (Backspace) on HONOR Smart Keyboard (BT, US layout, sca
 
 ### Keys
 - DisplayView.dispatchKeyEventPreIme now sends ALL dispatched key events (not only non-virtual) to guest: IME swallowed Ctrl+key release from virtual/injected devices → endless repeat. Soft keyboard still via GuestInput.
+
+### Language (2026-12-22; installed, session env VERIFIED it_IT in plasmashell/kwin/kded6)
+- Cause: `LANG=C.UTF-8` forced by session.sh + `commandAs`; plasma-localerc never read (startplasma unused), gettext ignores LANGUAGE under C.
+- `archdroid-locale.sh` prints exports: tablet language (`ARCHDROID_LOCALE` from `ArchRuntime.tabletLocale`) < `/etc/locale.conf` (C ignored) < `~/.config/locale.conf` < `~/.config/plasma-localerc`; invalid values skipped; `--generate` (session.sh only) builds missing locale. Log `/tmp/archdroid-run/locale.log`. Terminal gets it through archdroid-env.sh. Changes apply at next session.
+- Start archdroid-display BEFORE locale is set; kwin-hooks parses numbers with `uselocale(C)` (Italian "," decimals would break scale).
+- Tested in guest: resolver, generation on bound copies, kwin-hooks compile. Operator's `/etc/locale.conf` has typo `it_UT` (ignored by resolver).
+
+### Hostname (2026-12-22; built, NOT installed; mechanism tested by hand in PRoot)
+- Android kernel always reports `localhost` (sethostname needs root). `ArchRuntime.commandAs` reads guest `/etc/hostname` at each start → PRoot `-k '\sysname\HOST\release\version\machine\localdomain\-1\'` (Termux PRoot utsname form, real kernel values) + bind on `/proc/sys/kernel/hostname`. No measurable syscall slowdown (5 interleaved runs).
+- `hostnamectl` cannot work (no systemd): edit `/etc/hostname`, restart desktop/terminal. `hostname` command = `inetutils` (DESKTOP_SETUP 7).
+
+### Live /proc/stat + uptime (2026-12-26; PROPOSED, NOT implemented)
+- Problem: `ArchRuntime.prepareHost` → `fake()` writes static `files/fake-proc/{stat,uptime,loadavg,vmstat,version}` once (never overwrites), bound by `commandAs` → guest CPU monitors get no delta (AQtRunCat: no CPU %, runner ignores load; its `backendipc`/`plasmoidclient` tests fail on this), uptime always 2 min.
+- Source, VERIFIED from guest (same app uid): `/sys/devices/system/cpu/cpuN/cpuidle/state*/time` (µs, cumulative, sum of states = core idle time) readable on all 8 cores, ~5–15 ms per full read. Known load pinned to cpu6 → 100% in 8/8 1 s samples. `/proc/stat` bind target is owned by the app uid.
+- Plan: periodic writer (1 s, background thread, only while desktop/terminal session runs) in `ArchService`, next to `writeBattery`; format in USER_HZ=100:
+  - per core `idle = Σtime/10000`, `busy = uptimeMillis/10 − idle`. Use `SystemClock.uptimeMillis` (CLOCK_MONOTONIC), NOT elapsedRealtime: boottime includes suspend (831417 s vs 326090 s here).
+  - Kernel adds idle time only when a core LEAVES idle → raw 1 s per-core values range about −30..100%. Compute from absolute counters (self-correcting, survives app restart); never emit a decreasing `busy` or `idle` (hold last value until it catches up). Do not sum clamped deltas: overcounts busy.
+  - Put all busy in `user` (user/system split unavailable), other fields 0; `cpu` line = sum of `cpuN`. Keep the existing intr/ctxt/... lines; `btime` = (currentTimeMillis − elapsedRealtime)/1000.
+  - Hotplug: check `cpu/online`; offline cores accrue no idle and would look 100% busy.
+  - `uptime` = elapsedRealtime/1000 + summed idle seconds.
+  - Write temp file + rename in `fake-proc` (no torn reads). PRoot binds by path, so new opens should see the new file: NOT tested; if not, overwrite in place with one write.
+  - Skip when the real `/proc/stat` is readable (same test as `commandAs`); keep static files as fallback if cpuidle is unreadable.
+- To verify after install: `/proc/stat` changes between reads in guest; `top`/plasma-systemmonitor/AQtRunCat react to a pinned busy loop; writer's CPU/battery cost.
+- Not solvable this way (permission denied in guest): `/proc/net/dev`, `/proc/diskstats`, `/sys/class/{net,thermal,hwmon}`, `/proc/pressure`. loadavg/vmstat stay fake.
+- Install kills the running desktop: build from a PC or save work first.
 
 ## Track 2: Termux baseline
 
