@@ -176,6 +176,8 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         root.requestApplyInsets();
         desktopView.requestFocus();
         ready("desktop");
+        if (powerManager().isPowerSaveMode())
+            android.widget.Toast.makeText(this, "Risparmio energetico acceso: il desktop può essere lento", android.widget.Toast.LENGTH_LONG).show();
         desktopChanged();
     }
 
@@ -208,6 +210,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             desktopSplit.getChildAt(i).setLayoutParams(new LinearLayout.LayoutParams(
                 portrait ? ViewGroup.LayoutParams.MATCH_PARENT : 0, portrait ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
                 i == 0 ? 100 - percent : percent));
+        touchpad.setKeys(settings().getBoolean("touchpad_meta", false), settings().getBoolean("touchpad_lock", false), settings().getBoolean("touchpad_number", false));
         touchpad.setVisibility(on ? View.VISIBLE : View.GONE);
         if (!on) desktopView.hidePointer();
         // The soft keyboard covers the bottom of the screen: keep the pad's buttons above it.
@@ -230,6 +233,24 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         on.setTextSize(17);
         on.setChecked(settings().getBoolean("touchpad", false));
         box.addView(on);
+        TextView keysTitle = new TextView(this);
+        keysTitle.setText("Tasti aggiuntivi sul touchpad");
+        keysTitle.setTextSize(16);
+        keysTitle.setPadding(0, dp(12), 0, dp(4));
+        box.addView(keysTitle);
+        String[][] groups = {{"touchpad_meta", "META KEYS: ESC, WIN, ~, CTRL, ALT"}, {"touchpad_lock", "LOCK: Caps, Num, Scroll"},
+            {"touchpad_number", "NUMBER KEYS: Ins, Canc, Home, Fine, Pag↑, Pag↓, tastierino"}};
+        CheckBox[] keys = new CheckBox[groups.length];
+        for (int i = 0; i < groups.length; i++) {
+            keys[i] = new CheckBox(this);
+            keys[i].setText(groups[i][1]);
+            keys[i].setTextSize(16);
+            keys[i].setChecked(settings().getBoolean(groups[i][0], false));
+            box.addView(keys[i]);
+        }
+        TextView warning = new TextView(this);
+        warning.setTextSize(14);
+        warning.setTextColor(COLOR_WARN);
         TextView size = new TextView(this);
         size.setTextSize(16);
         size.setPadding(0, dp(16), 0, dp(8));
@@ -238,6 +259,9 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         android.widget.SeekBar.OnSeekBarChangeListener changed = new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(android.widget.SeekBar b, int value, boolean user) {
                 size.setText("Dimensione: " + (TOUCHPAD_MIN + value * 5) + "% dello schermo");
+                String text = smallKeys(TOUCHPAD_MIN + value * 5, keys[0].isChecked(), keys[1].isChecked(), keys[2].isChecked());
+                warning.setText(text);
+                warning.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
             }
             @Override public void onStartTrackingTouch(android.widget.SeekBar b) { }
             @Override public void onStopTrackingTouch(android.widget.SeekBar b) { }
@@ -245,21 +269,51 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         bar.setOnSeekBarChangeListener(changed);
         bar.setProgress((touchpadPercent() - TOUCHPAD_MIN) / 5);
         changed.onProgressChanged(bar, bar.getProgress(), false);
+        for (CheckBox key : keys) key.setOnCheckedChangeListener((view, checked) -> changed.onProgressChanged(bar, bar.getProgress(), false));
         box.addView(size);
         box.addView(bar);
+        box.addView(warning);
         TextView help = new TextView(this);
         help.setTextSize(14);
         help.setPadding(0, dp(16), 0, 0);
-        help.setText("In orizzontale sta a destra, in verticale in basso.\nNel desktop si apre e si chiude con un tocco a 4 dita; si chiude anche con la × sul touchpad.");
+        help.setText("In orizzontale sta a destra, in verticale in basso.\nNel desktop si apre e si chiude con un tocco a 4 dita; si chiude anche con la × sul touchpad."
+            + "\nCTRL e ALT: un tocco vale per il tasto o clic successivo, un secondo tocco li blocca, un terzo li libera; tenuti premuti funzionano come su una tastiera."
+            + "\nIl tastierino scrive le cifre con Num Lock acceso.");
         box.addView(help);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
         new android.app.AlertDialog.Builder(this)
             .setTitle("Touchpad")
-            .setView(box)
+            .setView(scroll)
             .setPositiveButton("Salva", (dialog, which) -> settings().edit()
                 .putBoolean("touchpad", on.isChecked())
+                .putBoolean(groups[0][0], keys[0].isChecked())
+                .putBoolean(groups[1][0], keys[1].isChecked())
+                .putBoolean(groups[2][0], keys[2].isChecked())
                 .putInt("touchpad_percent", TOUCHPAD_MIN + bar.getProgress() * 5).apply())
             .setNegativeButton("Annulla", null)
             .show();
+    }
+
+    /** Warning for the touchpad's settings: with this size some keys are too small for a finger. */
+    private String smallKeys(int percent, boolean meta, boolean lock, boolean number) {
+        android.graphics.Rect screen = getWindowManager().getMaximumWindowMetrics().getBounds();
+        float density = getResources().getDisplayMetrics().density;
+        float longer = Math.max(screen.width(), screen.height()) / density, shorter = Math.min(screen.width(), screen.height()) / density;
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 2; i++) {
+            int enough = percent;
+            while (enough <= TOUCHPAD_MAX) {
+                float slice = longer * enough / 100;
+                if ((i == 0 ? new PadLayout(slice, shorter, meta, lock, number) : new PadLayout(shorter, slice, meta, lock, number)).comfortable()) break;
+                enough += 5;
+            }
+            if (enough == percent) continue;
+            if (text.length() > 0) text.append('\n');
+            text.append("⚠ In ").append(i == 0 ? "orizzontale" : "verticale").append(" i tasti saranno piccoli: ")
+                .append(enough <= TOUCHPAD_MAX ? "consigliato almeno " + enough + "%." : "attiva meno gruppi.");
+        }
+        return text.toString();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -314,7 +368,10 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         if (users.size() == 1)
             col.addView(callout("Non c'è ancora un utente normale: creane uno con \"Nuovo utente…\" (sarà amministratore con sudo).", COLOR_WARN), blockParams(12));
         col.addView(callout("Prima di entrare apri il Pannello di controllo per le configurazioni più importanti: "
-            + "scala del desktop e permessi per audio e fotocamera.", COLOR_ACCENT), blockParams(20));
+            + "scala del desktop, prestazioni e batteria, permessi per audio e fotocamera.", COLOR_ACCENT), blockParams(20));
+        if (powerManager().isPowerSaveMode())
+            col.addView(callout("Il risparmio energetico del tablet è acceso: il desktop sarà più lento. "
+                + "Si spegne da Pannello di controllo, Prestazioni e batteria.", COLOR_WARN), blockParams(20));
         Button enter = button("Entra", true);
         enter.setOnClickListener(view -> {
             View checked = loginUsers.findViewById(loginUsers.getCheckedRadioButtonId());
@@ -404,8 +461,9 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             col.addView(panelStatus);
             String[][] items = {
                 {"Scala desktop", "Dimensione di testi e finestre; si applica subito"},
-                {"Touchpad", "Touchpad sullo schermo accanto al desktop: attivazione e dimensione"},
+                {"Touchpad", "Touchpad sullo schermo accanto al desktop: attivazione, dimensione, tasti aggiuntivi"},
                 {"Audio e fotocamera", "Permessi Android per microfono e fotocamera nel desktop"},
+                {"Prestazioni e batteria", "Evita che il risparmio energetico del tablet rallenti Linux"},
                 {"Programmi aggiuntivi", "Compatibilità x86 (box64) e Steam"},
                 {"Terminale", "Shell di Arch Linux, senza desktop"},
                 {"Manuale", "Domande frequenti: app che non si aprono, lingua, aggiornamenti"},
@@ -420,6 +478,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
                         case "Scala desktop": chooseScale(); break;
                         case "Touchpad": chooseTouchpad(); break;
                         case "Audio e fotocamera": showMedia(); break;
+                        case "Prestazioni e batteria": showPower(); break;
                         case "Programmi aggiuntivi": chooseExtras(); break;
                         case "Terminale": wantTerminal = true; render(); break;
                         case "Manuale": showManual(); break;
@@ -886,6 +945,63 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             .setPositiveButton("Chiudi", null).show();
     }
 
+    // ---- battery management (guided) ---------------------------------------------------
+
+    private AlertDialog powerDialog;
+
+    private android.os.PowerManager powerManager() { return getSystemService(android.os.PowerManager.class); }
+
+    /** Android's and the maker's power saving slow Linux down: shows their state and opens their settings. */
+    private void showPower() {
+        if (powerDialog != null) powerDialog.dismiss();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(8), dp(24), 0);
+        boolean saving = powerManager().isPowerSaveMode();
+        section(box, "Risparmio energetico", saving
+            ? "ACCESO: Android rallenta il processore e il desktop ne risente. Spegnilo mentre usi Linux."
+            : "Spento: va bene così.");
+        if (saving) powerButton(box, "Apri le impostazioni del risparmio energetico",
+            new Intent(android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS), new Intent(android.provider.Settings.ACTION_SETTINGS));
+        boolean exempt = powerManager().isIgnoringBatteryOptimizations(getPackageName());
+        section(box, "Ottimizzazione della batteria", exempt
+            ? "ArchDroid è escluso: va bene così."
+            : "ArchDroid è soggetto all'ottimizzazione: con lo schermo spento o usando altre app, Android può limitare Linux "
+                + "(download, compilazioni, musica). Escludendolo la batteria può durare meno.");
+        Intent details = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", getPackageName(), null));
+        if (!exempt) powerButton(box, "Escludi ArchDroid dall'ottimizzazione",
+            new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.fromParts("package", getPackageName(), null)),
+            new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        if (Build.MANUFACTURER.equalsIgnoreCase("honor")) {
+            section(box, "Avvio delle app (HONOR)", "HONOR ha anche una gestione sua, che ArchDroid non può leggere. Nella schermata "
+                + "di avvio delle app togli ArchDroid dalla gestione automatica e consenti l'esecuzione in background.");
+            powerButton(box, "Apri la gestione dell'avvio delle app", new Intent("hihonor.intent.action.HSM_STARTUPAPP_MANAGER"), details);
+        }
+        section(box, "Batteria del tablet", "Se il produttore offre una modalità prestazioni, di solito è qui.");
+        powerButton(box, "Apri le impostazioni della batteria", new Intent(Intent.ACTION_POWER_USAGE_SUMMARY), new Intent(android.provider.Settings.ACTION_SETTINGS));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        powerDialog = new AlertDialog.Builder(this).setTitle("Prestazioni e batteria").setView(scroll).setPositiveButton("Chiudi", null).show();
+    }
+
+    /** Opens the first of the screens that exists here and may be opened by other apps. */
+    private void powerButton(LinearLayout box, String text, Intent... screens) {
+        Button action = new Button(this);
+        action.setAllCaps(false);
+        action.setText(text);
+        action.setOnClickListener(view -> {
+            for (Intent screen : screens) {
+                try {
+                    startActivity(screen);
+                    return;
+                } catch (android.content.ActivityNotFoundException | SecurityException e) {
+                    Logs.write(this, "android", "settings screen: " + e);
+                }
+            }
+        });
+        box.addView(action);
+    }
+
     private void section(LinearLayout box, String title, String text) {
         TextView head = new TextView(this);
         head.setText(title);
@@ -922,6 +1038,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         super.onResume();
         // Back from the system settings: refresh what the permission screen shows.
         if (mediaDialog != null && mediaDialog.isShowing() && service != null) showMedia();
+        if (powerDialog != null && powerDialog.isShowing()) showPower();
     }
 
     // ---- UI building blocks (login / panel) ------------------------------------

@@ -95,6 +95,7 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
         Thread thread;
         synchronized (this) {
             active = false;
+            sticky.clear(); // archdroid-display releases what the app held
             closeSocket();
             thread = worker;
             worker = null;
@@ -264,6 +265,7 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
     void pointerButton(int code, boolean down) {
         if (down) pointerBy(0, 0); // also after a touch elsewhere: click where the pointer is shown
         send("ptr button " + code + (down ? " 1" : " 0"));
+        used(down);
     }
 
     void pointerScroll(float dx, float dy) {
@@ -507,11 +509,58 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
         if (down && event.getRepeatCount() > 0) return true; // the guest repeats on its own
         int code = event.getScanCode() > 0 ? event.getScanCode() : evdev(keyCode);
         if (code <= 0) return false;
-        send("key " + code + (down ? " 1" : " 0"));
+        sendKey(code, down);
         return true;
     }
 
-    private void tap(int code) { send("key " + code + " 1"); send("key " + code + " 0"); }
+    private void tap(int code) { sendKey(code, true); sendKey(code, false); }
+
+    // ---- keys of the on-screen touchpad ---------------------------------------
+
+    static final int CAPS_LOCK = 58, NUM_LOCK = 69, SCROLL_LOCK = 70;
+    private static final java.util.Set<Integer> MODIFIERS = new java.util.HashSet<>(java.util.Arrays.asList(29, 97, 42, 54, 56, 100, 125, 126));
+    /**
+     * Lock keys switched on in this Plasma session, counted from the presses that go through here
+     * (all keyboards do). Static: they outlive this view. Plasma does not report the real state.
+     */
+    private static final java.util.Set<Integer> locks = new java.util.HashSet<>();
+    /** Modifiers left pressed by a tap: false = until the next key or click, true = until tapped again. */
+    private final java.util.Map<Integer, Boolean> sticky = new java.util.HashMap<>();
+    /** Keys and clicks sent so far: tells whether something was pressed together with a modifier. */
+    int used;
+    Runnable keysChanged = () -> { };
+
+    static void resetLocks() { synchronized (locks) { locks.clear(); } }
+
+    static boolean locked(int code) { synchronized (locks) { return locks.contains(code); } }
+
+    void sendKey(int code, boolean down) {
+        send("key " + code + (down ? " 1" : " 0"));
+        if (down && (code == CAPS_LOCK || code == NUM_LOCK || code == SCROLL_LOCK)) {
+            synchronized (locks) { if (!locks.remove(code)) locks.add(code); }
+            keysChanged.run();
+        }
+        if (!MODIFIERS.contains(code)) used(down);
+    }
+
+    private void used(boolean down) {
+        if (down) { used++; return; }
+        if (sticky.containsValue(false)) {
+            for (java.util.Map.Entry<Integer, Boolean> e : sticky.entrySet()) if (!e.getValue()) send("key " + e.getKey() + " 0");
+            sticky.values().removeIf(locked -> !locked);
+            keysChanged.run();
+        }
+    }
+
+    /** null = not sticky, false = for the next key, true = blocked. */
+    Boolean sticky(int code) { return sticky.get(code); }
+
+    /** The modifier is already pressed in the desktop: keep it so after the finger lifts. */
+    void stick(int code, boolean locked) { sticky.put(code, locked); }
+
+    void unstick(int code) { if (sticky.remove(code) != null) send("key " + code + " 0"); }
+
+    void unstickAll() { for (Integer code : new java.util.ArrayList<>(sticky.keySet())) unstick(code); }
 
     /** Soft keyboard text → key presses (US positions; characters without a key are dropped). */
     private final class GuestInput extends BaseInputConnection {

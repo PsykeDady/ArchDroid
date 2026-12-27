@@ -1860,8 +1860,12 @@ static void input_touch(const char *what, int32_t id, double x, double y)
     }
 }
 
+static bool keys_down[256]; // held by the app
+
 static void input_key(uint32_t code, uint32_t pressed)
 {
+    if (code < 256)
+        keys_down[code] = pressed;
     if (!H.toplevel)
         return;
     struct wl_resource *kb;
@@ -1970,6 +1974,10 @@ static void app_disconnect(void)
     H.app_fd = -1;
     H.busy = false;
     H.inlen = 0;
+    // The app can no longer report releases: a held Ctrl or Alt would stay pressed in Plasma.
+    for (uint32_t code = 0; code < 256; code++)
+        if (keys_down[code])
+            input_key(code, 0);
     // frames shown to a vanished app count as presented
     fire_list(&H.inflight_frames, &H.inflight_feedbacks);
     schedule_idle();

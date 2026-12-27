@@ -41,7 +41,7 @@ public final class ArchService extends Service {
     private volatile String phase = "";
     private volatile long done = -1, total = -1;
     private String failure;
-    private TerminalSession session;
+    private volatile TerminalSession session;
     private Ui ui;
     /** Forwards terminal callbacks to the attached Activity, if any. */
     TerminalSessionClient delegate;
@@ -62,7 +62,24 @@ public final class ArchService extends Service {
         // Protected system broadcast: no export flag needed. Sticky, so it fires at once.
         registerReceiver(batteryReceiver, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         main.postDelayed(batteryRefresh, BATTERY_REFRESH_MS);
+        if (CpuStat.needed()) {
+            CpuStat cpu = new CpuStat(runtime.fakeProc);
+            cpuTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "archdroid-cpu"));
+            cpuTimer.scheduleWithFixedDelay(() -> {
+                TerminalSession shell = session;
+                if (desktop != Desktop.STARTING && desktop != Desktop.RUNNING && (shell == null || !shell.isRunning())) return;
+                try {
+                    cpu.update();
+                } catch (java.io.IOException | RuntimeException e) {
+                    if (!cpuFailed) Logs.write(this, "android", "CPU usage for Linux: " + e);
+                    cpuFailed = true;
+                }
+            }, 0, 1, java.util.concurrent.TimeUnit.SECONDS);
+        }
     }
+
+    private java.util.concurrent.ScheduledExecutorService cpuTimer; // CpuStat, every second while Linux runs
+    private boolean cpuFailed;
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
@@ -80,6 +97,7 @@ public final class ArchService extends Service {
     @Override public void onDestroy() {
         unregisterReceiver(batteryReceiver);
         main.removeCallbacks(batteryRefresh);
+        if (cpuTimer != null) cpuTimer.shutdownNow();
         stopDesktop();
         stopSession();
         super.onDestroy();
@@ -274,6 +292,7 @@ public final class ArchService extends Service {
     synchronized void startDesktop() {
         if (desktop == Desktop.STARTING || desktop == Desktop.RUNNING) return;
         final int run = ++generation;
+        DisplayView.resetLocks();
         desktopState(Desktop.STARTING, "avvio di KWin e Plasma (fino a 2 minuti)");
         new Thread(() -> {
             try {

@@ -1,6 +1,6 @@
 # ArchDroid — AI operational memory
 
-Updated 2026-12-22. Rules: `AGENTS.md` (no Git writes by agents, ever).
+Updated 2026-12-27. Rules: `AGENTS.md` (no Git writes by agents, ever).
 After reading: wait for explicit operator instructions; do not resume builds/ADB on your own.
 Shell: zsh on host; use `export ANDROID_SERIAL=AFAGBB4C09003033` + bash scripts (`device.sh` needs bash).
 
@@ -137,20 +137,12 @@ Reported: some keys dead (Backspace) on HONOR Smart Keyboard (BT, US layout, sca
 - Spin-off: `../GUIBox64` (GUI + recipes for x86-64 Linux programs through box64; own memory.md).
 - License GPL-3.0-or-later (`LICENSE`, `THIRD_PARTY.md`). Operator rule: anything taken from DroidDeck only if it really helps, and credited in README (project, repo, what).
 
-### Live /proc/stat + uptime (2026-12-26; PROPOSED, NOT implemented)
-- Problem: `ArchRuntime.prepareHost` → `fake()` writes static `files/fake-proc/{stat,uptime,loadavg,vmstat,version}` once (never overwrites), bound by `commandAs` → guest CPU monitors get no delta (AQtRunCat: no CPU %, runner ignores load; its `backendipc`/`plasmoidclient` tests fail on this), uptime always 2 min.
-- Source, VERIFIED from guest (same app uid): `/sys/devices/system/cpu/cpuN/cpuidle/state*/time` (µs, cumulative, sum of states = core idle time) readable on all 8 cores, ~5–15 ms per full read. Known load pinned to cpu6 → 100% in 8/8 1 s samples. `/proc/stat` bind target is owned by the app uid.
-- Plan: periodic writer (1 s, background thread, only while desktop/terminal session runs) in `ArchService`, next to `writeBattery`; format in USER_HZ=100:
-  - per core `idle = Σtime/10000`, `busy = uptimeMillis/10 − idle`. Use `SystemClock.uptimeMillis` (CLOCK_MONOTONIC), NOT elapsedRealtime: boottime includes suspend (831417 s vs 326090 s here).
-  - Kernel adds idle time only when a core LEAVES idle → raw 1 s per-core values range about −30..100%. Compute from absolute counters (self-correcting, survives app restart); never emit a decreasing `busy` or `idle` (hold last value until it catches up). Do not sum clamped deltas: overcounts busy.
-  - Put all busy in `user` (user/system split unavailable), other fields 0; `cpu` line = sum of `cpuN`. Keep the existing intr/ctxt/... lines; `btime` = (currentTimeMillis − elapsedRealtime)/1000.
-  - Hotplug: check `cpu/online`; offline cores accrue no idle and would look 100% busy.
-  - `uptime` = elapsedRealtime/1000 + summed idle seconds.
-  - Write temp file + rename in `fake-proc` (no torn reads). PRoot binds by path, so new opens should see the new file: NOT tested; if not, overwrite in place with one write.
-  - Skip when the real `/proc/stat` is readable (same test as `commandAs`); keep static files as fallback if cpuidle is unreadable.
-- To verify after install: `/proc/stat` changes between reads in guest; `top`/plasma-systemmonitor/AQtRunCat react to a pinned busy loop; writer's CPU/battery cost.
-- Not solvable this way (permission denied in guest): `/proc/net/dev`, `/proc/diskstats`, `/sys/class/{net,thermal,hwmon}`, `/proc/pressure`. loadavg/vmstat stay fake.
-- Install kills the running desktop: build from a PC or save work first.
+### CPU usage, themes, touchpad keys, power (2026-12-27; installed, VERIFIED on tablet unless noted)
+- `CpuStat.java` (1 s timer in ArchService while desktop/terminal runs): rewrites `fake-proc/{stat,uptime}` IN PLACE (never by rename: `top` keeps the file open and would read the old one forever). busy = `uptimeMillis` − Σ `cpuidle/state*/time` per core (NOT elapsedRealtime: includes sleep); absolute counters, busy never decreases, offline cores omitted. All busy = user time. Sampled 25x on tablet: idle cores −9..6%, sane. loadavg/vmstat stay fake; `/proc/net/dev`, diskstats, thermal, pressure: denied, not solvable this way. Verified: pinned load on cpu6 = 100% there, `top` live, 0/200 torn reads; writer ~2% of one core. htop, plasma-systemmonitor, AQtRunCat: not yet opened.
+- Global themes: parts are written to `~/.config/kdedefaults`, read only if in `XDG_CONFIG_DIRS` (startplasma's job, unused here) → session.sh exports it before KWin + D-Bus env. A/B in temp HOME as psyke: all theme keys empty without, right with (BreezeDark, Oxygen). In the real session kwin/plasmashell/kded6 have the variable; applying a theme there is left to the operator.
+- Touchpad keys: `PadLayout.java` (pure geometry in dp, no Android classes: testable with javac) + `TouchpadView`. Prefs `touchpad_{meta,lock,number}`. Operator's layout (they name it by the STRIP's direction: "verticale" = tall strip = tablet in landscape): tall strip = keys on top, pad, sinistro/destro side by side at the bottom; wide strip (portrait) with any group = sinistro/destro stacked at the left, pad in the middle, keys at the right. Settings dialog warns when keys < 32 dp. CTRL/ALT sticky: tap = next key/click, 2nd tap = locked, 3rd = off (`DisplayView.sendKey/used/stick`). Verified with injected taps: WIN menu, NUM + keypad digits, sticky CTRL+A, ESC. Lock state only counted by the app (Plasma does not report it). archdroid-display releases held keys when the app disconnects.
+- Panel "Prestazioni e batteria" (`showPower`): power saver state, battery optimization exemption, HONOR start-up manager (action `hihonor.intent.action.HSM_STARTUPAPP_MANAGER`, openable by other apps: unverified), warning on login + toast. Tablet facts: background cpuset = cores 0-2 only, top-app 0-7.
+- No new packages → DESKTOP_SETUP unchanged, no reinstall. Backup of the app's data: `artifacts/backup/` (gitignored; no caches); tablet is the operator's working machine: warn before closing the desktop.
 
 ## Track 2: Termux baseline
 

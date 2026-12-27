@@ -24,6 +24,11 @@ mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 cd "$HOME"
 run=$XDG_RUNTIME_DIR
+# Plasma stores the parts of a global theme (colours, icons, widget style, window decoration,
+# cursors) as defaults in ~/.config/kdedefaults and expects startplasma, unused here, to put that
+# folder in the configuration path. Without it an applied theme is mostly ignored. Before KWin.
+mkdir -p "$HOME/.config/kdedefaults"
+export XDG_CONFIG_DIRS="$HOME/.config/kdedefaults:${XDG_CONFIG_DIRS:-/etc/xdg}"
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 fail() { echo "ERROR: $1"; [[ -n ${2:-} ]] && tail -30 "$2"; exit "${3:-10}"; }
@@ -196,7 +201,7 @@ if command -v pipewire >/dev/null && command -v wireplumber >/dev/null; then
         echo "WARNING: PipeWire not started, no sound"; tail -5 "$run/pipewire.log"
     fi
 fi
-dbus-update-activation-environment PATH WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
+dbus-update-activation-environment PATH WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CONFIG_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
     ${DISPLAY:+DISPLAY} QT_QPA_PLATFORM QT_QUICK_BACKEND LD_PRELOAD KDE_FULL_SESSION KDE_SESSION_VERSION \
     MOZ_SHM_NO_SEALS MOZ_DISABLE_CONTENT_SANDBOX MOZ_DISABLE_GMP_SANDBOX MOZ_DISABLE_RDD_SANDBOX \
     MOZ_DISABLE_SOCKET_PROCESS_SANDBOX MOZ_DISABLE_UTILITY_SANDBOX QTWEBENGINE_DISABLE_SANDBOX ELECTRON_DISABLE_SANDBOX MESA_VK_WSI_DEBUG \

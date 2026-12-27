@@ -9,7 +9,8 @@ import android.view.View;
 /**
  * On-screen touchpad next to the desktop (MainActivity.placeTouchpad). One finger moves the
  * pointer, tap = click, tap and drag again = drag, two fingers = right click / scroll, three = soft
- * keyboard. The two buttons at the bottom can be held while another finger moves the pointer.
+ * keyboard. The two buttons can be held while another finger moves the pointer. Optional keys on
+ * top (setKeys), arranged by PadLayout.
  */
 final class TouchpadView extends View {
     private static final int LEFT = 0x110, RIGHT = 0x111;
@@ -17,7 +18,12 @@ final class TouchpadView extends View {
 
     private final DisplayView desktop;
     private final Runnable close;
+    private static final int SHIFT = 42;
+    private static final long STICKY_TAP_MS = 500;
     private final float density;
+    private boolean meta, lock, number;
+    private PadLayout layout;
+    private float layoutWidth, layoutHeight;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int[] buttonPointer = {-1, -1}; // pointer id holding the left / right button
     private final Runnable releaseTap = () -> { tapHeld = false; desktopButton(LEFT, false); };
@@ -33,34 +39,126 @@ final class TouchpadView extends View {
         this.desktop = desktop;
         this.close = close;
         density = getResources().getDisplayMetrics().density;
+        desktop.keysChanged = this::postInvalidate;
         setContentDescription("Touchpad");
     }
 
     private void desktopButton(int code, boolean down) { desktop.pointerButton(code, down); }
 
-    private float bottom() { return getHeight() - getPaddingBottom(); }
+    /** Which optional keys to show: ESC WIN ~ CTRL ALT; the three locks; navigation and numeric keypad. */
+    void setKeys(boolean meta, boolean lock, boolean number) {
+        if (meta == this.meta && lock == this.lock && number == this.number) return;
+        releaseAll();
+        this.meta = meta;
+        this.lock = lock;
+        this.number = number;
+        layout = null;
+        invalidate();
+    }
 
-    private float buttonsTop() { return bottom() - Math.min(72 * density, bottom() / 3); }
+    /** The layout for the current size; a change of size lets go of everything held. */
+    private PadLayout layout() {
+        float w = getWidth() / density, h = (getHeight() - getPaddingBottom()) / density;
+        if (layout == null || w != layoutWidth || h != layoutHeight) {
+            if (layout != null) releaseAll();
+            layout = new PadLayout(w, h, meta, lock, number);
+            layoutWidth = w;
+            layoutHeight = h;
+        }
+        return layout;
+    }
 
     @Override protected void onDraw(Canvas canvas) {
-        float w = getWidth(), h = bottom(), top = buttonsTop();
+        PadLayout l = layout();
         canvas.drawColor(0xff14181c);
-        for (int i = 0; i < 2; i++) if (buttonPointer[i] >= 0) {
-            paint.setColor(0xff2b5f86);
-            canvas.drawRect(i == 0 ? 0 : w / 2, top, i == 0 ? w / 2 : w, h, paint);
+        canvas.save();
+        canvas.scale(density, density); // everything below in dp
+        for (PadLayout.Key key : l.keys) {
+            Boolean sticky = desktop.sticky(key.code);
+            boolean on = key.pointer >= 0 || key.kind == PadLayout.MODIFIER && Boolean.TRUE.equals(sticky)
+                || key.kind == PadLayout.LOCK && DisplayView.locked(key.code);
+            boolean next = key.kind == PadLayout.MODIFIER && Boolean.FALSE.equals(sticky);
+            paint.setColor(on ? 0xff1793d1 : next ? 0xff2b5f86 : 0xff262c33);
+            canvas.drawRoundRect(key.left + 1.5f, key.top + 1.5f, key.right - 1.5f, key.bottom - 1.5f, 5, 5, paint);
+            paint.setColor(0xffe0e4e8);
+            boolean two = key.small != null && !key.small.isEmpty() && key.height() >= 34;
+            float middle = (key.top + key.bottom) / 2;
+            text(canvas, key.label, key, two ? middle + 1 : middle + 5, 15);
+            paint.setColor(0xff9aa4ae);
+            if (two) text(canvas, key.small, key, middle + 14, 10);
         }
+        for (int i = 0; i < 2; i++) {
+            PadLayout.Box box = i == 0 ? l.leftButton : l.rightButton;
+            paint.setColor(buttonPointer[i] >= 0 ? 0xff2b5f86 : 0xff1b2026);
+            canvas.drawRect(box.left, box.top, box.right, box.bottom, paint);
+            paint.setColor(0xff3a4148);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1);
+            canvas.drawRect(box.left, box.top, box.right, box.bottom, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xff8a949e);
+            text(canvas, i == 0 ? "sinistro" : "destro", box, (box.top + box.bottom) / 2 + 5, 13);
+        }
+        float w = layoutWidth, h = layoutHeight;
         paint.setColor(0xff3a4148);
-        paint.setStrokeWidth(density);
-        canvas.drawRect(0, 0, w > getHeight() ? w : 2 * density, w > getHeight() ? 2 * density : h, paint); // edge towards the desktop
-        canvas.drawLine(0, top, w, top, paint);
-        canvas.drawLine(w / 2, top, w / 2, h, paint);
+        canvas.drawRect(0, 0, w > h ? w : 2, w > h ? 2 : h, paint); // edge towards the desktop
         paint.setColor(0xff8a949e);
         paint.setTextAlign(Paint.Align.CENTER);
-        paint.setTextSize(13 * density);
-        canvas.drawText("sinistro", w / 4, (top + h) / 2 + 5 * density, paint);
-        canvas.drawText("destro", w * 3 / 4, (top + h) / 2 + 5 * density, paint);
-        paint.setTextSize(24 * density);
-        canvas.drawText("×", w - 24 * density, 32 * density, paint);
+        paint.setTextSize(24);
+        canvas.drawText("×", l.pad.right - 24, l.pad.top + 32, paint);
+        canvas.restore();
+    }
+
+    /** Centred in the box, smaller when it would not fit. */
+    private void text(Canvas canvas, String text, PadLayout.Box box, float baseline, float size) {
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(Math.min(size, box.height() * 0.7f));
+        float width = paint.measureText(text), room = box.width() - 6;
+        if (width > room) paint.setTextSize(paint.getTextSize() * room / width);
+        canvas.drawText(text, (box.left + box.right) / 2, baseline, paint);
+    }
+
+    // ---- keys ------------------------------------------------------------------
+
+    private void press(PadLayout.Key key, int pointer) {
+        key.pointer = pointer;
+        performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+        if (key.kind == PadLayout.MODIFIER) {
+            key.stickyBefore = desktop.sticky(key.code);
+            key.usedBefore = desktop.used;
+            key.downTime = android.os.SystemClock.uptimeMillis();
+            if (key.stickyBefore == null) desktop.sendKey(key.code, true);
+        } else {
+            if (key.kind == PadLayout.TILDE) desktop.sendKey(SHIFT, true);
+            desktop.sendKey(key.code, true); // held: the guest repeats it
+        }
+        invalidate();
+    }
+
+    /**
+     * CTRL and ALT: a tap keeps the key pressed until the next key or click, a second tap until a
+     * third one; held while something else is pressed, it is a normal key.
+     */
+    private void release(PadLayout.Key key, boolean cancelled) {
+        key.pointer = -1;
+        if (key.kind != PadLayout.MODIFIER) {
+            desktop.sendKey(key.code, false);
+            if (key.kind == PadLayout.TILDE) desktop.sendKey(SHIFT, false);
+        } else if (key.stickyBefore == null) {
+            boolean tap = desktop.used == key.usedBefore && android.os.SystemClock.uptimeMillis() - key.downTime < STICKY_TAP_MS;
+            if (tap && !cancelled) desktop.stick(key.code, false);
+            else desktop.sendKey(key.code, false);
+        } else if (!cancelled) {
+            // A modifier for "the next key" may have been used up while the finger was down.
+            if (key.stickyBefore || desktop.sticky(key.code) == null) desktop.unstick(key.code);
+            else desktop.stick(key.code, true);
+        }
+        invalidate();
+    }
+
+    private PadLayout.Key keyOf(int id) {
+        if (layout != null) for (PadLayout.Key key : layout.keys) if (key.pointer == id) return key;
+        return null;
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
@@ -68,9 +166,16 @@ final class TouchpadView extends View {
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
-                float x = event.getX(index), y = event.getY(index);
-                if (y >= buttonsTop()) {
-                    int side = x < getWidth() / 2f ? 0 : 1;
+                PadLayout l = layout();
+                float x = event.getX(index) / density, y = event.getY(index) / density;
+                PadLayout.Key hit = null;
+                for (PadLayout.Key key : l.keys) if (key.contains(x, y)) hit = key;
+                if (hit != null) {
+                    if (hit.pointer < 0) press(hit, event.getPointerId(index));
+                    break;
+                }
+                int side = l.leftButton.contains(x, y) ? 0 : l.rightButton.contains(x, y) ? 1 : -1;
+                if (side >= 0) {
                     if (buttonPointer[side] < 0) {
                         buttonPointer[side] = event.getPointerId(index);
                         desktopButton(side == 0 ? LEFT : RIGHT, true);
@@ -83,7 +188,7 @@ final class TouchpadView extends View {
                     mostFingers = 0;
                     moved = false;
                     travelX = travelY = 0;
-                    closing = x > getWidth() - 48 * density && y < 48 * density;
+                    closing = x > l.pad.right - 48 && y < l.pad.top + 48;
                     if (tapHeld) { removeCallbacks(releaseTap); tapHeld = false; tapDrag = true; }
                 }
                 mostFingers = Math.max(mostFingers, fingers);
@@ -96,7 +201,9 @@ final class TouchpadView extends View {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP: {
                 int side = buttonOf(event.getPointerId(index));
-                if (side >= 0) {
+                PadLayout.Key key = keyOf(event.getPointerId(index));
+                if (key != null) release(key, false);
+                else if (side >= 0) {
                     buttonPointer[side] = -1;
                     desktopButton(side == 0 ? LEFT : RIGHT, false);
                     invalidate();
@@ -121,7 +228,7 @@ final class TouchpadView extends View {
         float x = 0, y = 0;
         int n = 0;
         for (int i = 0; i < event.getPointerCount(); i++) {
-            if (i == without || buttonOf(event.getPointerId(i)) >= 0) continue;
+            if (i == without || buttonOf(event.getPointerId(i)) >= 0 || keyOf(event.getPointerId(i)) != null) continue;
             x += event.getX(i);
             y += event.getY(i);
             n++;
@@ -170,7 +277,7 @@ final class TouchpadView extends View {
         else close.run();
     }
 
-    /** No button may stay pressed in the desktop when the pad goes away or loses its touches. */
+    /** No button or key may stay pressed in the desktop when the pad goes away or loses its touches. */
     private void releaseAll() {
         removeCallbacks(releaseTap);
         if (tapHeld || tapDrag) desktopButton(LEFT, false);
@@ -179,6 +286,8 @@ final class TouchpadView extends View {
             buttonPointer[side] = -1;
             desktopButton(side == 0 ? LEFT : RIGHT, false);
         }
+        if (layout != null) for (PadLayout.Key key : layout.keys) if (key.pointer >= 0) release(key, true);
+        desktop.unstickAll();
         fingers = 0;
         invalidate();
     }

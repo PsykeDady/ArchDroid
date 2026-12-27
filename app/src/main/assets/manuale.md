@@ -99,6 +99,14 @@ Tieni premuto un dito finché il tablet vibra, poi trascina senza alzarlo: è co
 Tocco con quattro dita sul desktop per aprirlo o chiuderlo, senza riavviare nulla; si chiude anche con la × in alto. Sta a destra in orizzontale e in basso in verticale. La dimensione si cambia in Pannello di controllo, Touchpad.
 Un dito muove il puntatore, un tocco fa clic, due dita fanno clic destro o scorrono. Per trascinare: tocca e poi trascina subito, oppure tieni premuto il pulsante "sinistro" con un altro dito.
 
+## Posso avere ESC, CTRL o il tastierino numerico sul touchpad?
+
+Sì: Pannello di controllo, Touchpad, tasti aggiuntivi. Un tocco su CTRL o ALT vale per il tasto o clic successivo, un secondo tocco li blocca, un terzo li libera. Se il tastierino sposta il cursore invece di scrivere cifre, accendi Num Lock. Se i tasti sono troppo piccoli, aumenta la dimensione del touchpad.
+
+## Il desktop è lento
+
+Controlla Pannello di controllo, Prestazioni e batteria: il risparmio energetico del tablet rallenta Linux.
+
 ## Microfono o fotocamera non funzionano
 
 Serve il permesso di Android: Pannello di controllo, Audio e fotocamera.
