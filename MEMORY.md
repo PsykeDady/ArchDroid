@@ -137,6 +137,21 @@ Reported: some keys dead (Backspace) on HONOR Smart Keyboard (BT, US layout, sca
 - Spin-off: `../GUIBox64` (GUI + recipes for x86-64 Linux programs through box64; own memory.md).
 - License GPL-3.0-or-later (`LICENSE`, `THIRD_PARTY.md`). Operator rule: anything taken from DroidDeck only if it really helps, and credited in README (project, repo, what).
 
+### Live /proc/stat + uptime (2026-12-26; PROPOSED, NOT implemented)
+- Problem: `ArchRuntime.prepareHost` → `fake()` writes static `files/fake-proc/{stat,uptime,loadavg,vmstat,version}` once (never overwrites), bound by `commandAs` → guest CPU monitors get no delta (AQtRunCat: no CPU %, runner ignores load; its `backendipc`/`plasmoidclient` tests fail on this), uptime always 2 min.
+- Source, VERIFIED from guest (same app uid): `/sys/devices/system/cpu/cpuN/cpuidle/state*/time` (µs, cumulative, sum of states = core idle time) readable on all 8 cores, ~5–15 ms per full read. Known load pinned to cpu6 → 100% in 8/8 1 s samples. `/proc/stat` bind target is owned by the app uid.
+- Plan: periodic writer (1 s, background thread, only while desktop/terminal session runs) in `ArchService`, next to `writeBattery`; format in USER_HZ=100:
+  - per core `idle = Σtime/10000`, `busy = uptimeMillis/10 − idle`. Use `SystemClock.uptimeMillis` (CLOCK_MONOTONIC), NOT elapsedRealtime: boottime includes suspend (831417 s vs 326090 s here).
+  - Kernel adds idle time only when a core LEAVES idle → raw 1 s per-core values range about −30..100%. Compute from absolute counters (self-correcting, survives app restart); never emit a decreasing `busy` or `idle` (hold last value until it catches up). Do not sum clamped deltas: overcounts busy.
+  - Put all busy in `user` (user/system split unavailable), other fields 0; `cpu` line = sum of `cpuN`. Keep the existing intr/ctxt/... lines; `btime` = (currentTimeMillis − elapsedRealtime)/1000.
+  - Hotplug: check `cpu/online`; offline cores accrue no idle and would look 100% busy.
+  - `uptime` = elapsedRealtime/1000 + summed idle seconds.
+  - Write temp file + rename in `fake-proc` (no torn reads). PRoot binds by path, so new opens should see the new file: NOT tested; if not, overwrite in place with one write.
+  - Skip when the real `/proc/stat` is readable (same test as `commandAs`); keep static files as fallback if cpuidle is unreadable.
+- To verify after install: `/proc/stat` changes between reads in guest; `top`/plasma-systemmonitor/AQtRunCat react to a pinned busy loop; writer's CPU/battery cost.
+- Not solvable this way (permission denied in guest): `/proc/net/dev`, `/proc/diskstats`, `/sys/class/{net,thermal,hwmon}`, `/proc/pressure`. loadavg/vmstat stay fake.
+- Install kills the running desktop: build from a PC or save work first.
+
 ## Track 2: Termux baseline
 
 - Tablet-side controllers: `tablet/arch-runtime` (`arch-start|stop|status|doctor`), `tablet/arch-gui-runtime`, `tablet/arch-wayland`, `tablet/arch-plasma`, `tablet/plasma-session`.
