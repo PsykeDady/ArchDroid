@@ -1,0 +1,76 @@
+ArchDroid: find a tracee through a cache indexed by pid instead of walking the whole
+list at each stop. Same goal as DroidDeck's tools/proot/patches/0001 (after
+WinNative e7af0f24); independent, smaller implementation.
+
+--- a/src/tracee/tracee.c
++++ b/src/tracee/tracee.c
+@@ -81,6 +81,21 @@
+ 		remove_binding_from_all_lists(tracee, binding);
+ }
+ 
++/* The tracee last found in each slot, so that the stops of a session
++ * with hundreds of threads don't walk the whole list every time.  */
++#define NB_RECENT_TRACEES 4096
++#define RECENT_SLOT(pid) ((unsigned int) (pid) % NB_RECENT_TRACEES)
++static Tracee *recent_tracees[NB_RECENT_TRACEES];
++
++/**
++ * Forget @tracee before it is freed or before its pid changes.
++ */
++static void forget_recent_tracee(const Tracee *tracee)
++{
++	if (recent_tracees[RECENT_SLOT(tracee->pid)] == tracee)
++		recent_tracees[RECENT_SLOT(tracee->pid)] = NULL;
++}
++
+ /**
+  * Remove @tracee from the list of tracees and update all of its
+  * children & ptracees, and its ptracer.  Note: this is a talloc
+@@ -93,6 +108,7 @@
+ 	int event;
+ 
+ 	LIST_REMOVE(tracee, link);
++	forget_recent_tracee(tracee);
+ 
+ 	/* Clean objects that are linked to this tracee's life
+ 	 * span.  */
+@@ -333,16 +349,24 @@
+ 	if (current_tracee != NULL && current_tracee->pid == pid)
+ 		return (Tracee *)current_tracee;
+ 
+-	LIST_FOREACH(tracee, &tracees, link) {
+-		if (tracee->pid == pid) {
+-			/* Flush then allocate a new memory collector.  */
+-			TALLOC_FREE(tracee->ctx);
+-			tracee->ctx = talloc_new(tracee);
+-
+-			return tracee;
++	tracee = recent_tracees[RECENT_SLOT(pid)];
++	if (tracee == NULL || tracee->pid != pid) {
++		LIST_FOREACH(tracee, &tracees, link) {
++			if (tracee->pid == pid)
++				break;
+ 		}
+ 	}
+ 
++	if (tracee != NULL) {
++		recent_tracees[RECENT_SLOT(pid)] = tracee;
++
++		/* Flush then allocate a new memory collector.  */
++		TALLOC_FREE(tracee->ctx);
++		tracee->ctx = talloc_new(tracee);
++
++		return tracee;
++	}
++
+ 	return (create ? new_tracee(pid) : NULL);
+ }
+ 
+@@ -440,6 +464,7 @@
+ 			relative->parent = thread;
+ 	}
+ 
++	forget_recent_tracee(thread);
+ 	thread->pid    = leader->pid;
+ 	thread->vpid   = leader->vpid;
+ 	thread->parent = leader->parent;

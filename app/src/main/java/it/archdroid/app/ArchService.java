@@ -171,9 +171,26 @@ public final class ArchService extends Service {
     String installLog() { synchronized (installLog) { return installLog.toString(); } }
     void attach(Ui ui) { this.ui = ui; }
 
-    /** Starts the installation once; progress is polled/observed through {@link Ui}. */
-    void install() {
-        if (state == State.INSTALLING || runtime.desktopInstalled()) return;
+    private volatile String extrasResult;
+
+    /** Outcome of the last optional programs' installation, returned once (null = nothing to report). */
+    String takeExtrasResult() {
+        String result = extrasResult;
+        extrasResult = null;
+        return result;
+    }
+
+    /**
+     * Starts the installation once (missing stages, then the optional programs in {@code extras},
+     * ids of {@link ArchRuntime#EXTRAS}); progress is polled/observed through {@link Ui}.
+     * Packages are upgraded meanwhile, so the desktop must not be running.
+     */
+    void install(java.util.Collection<String> extras) {
+        if (state == State.INSTALLING || desktop == Desktop.STARTING || desktop == Desktop.RUNNING) return;
+        if (runtime.desktopInstalled() && extras.isEmpty()) return;
+        final java.util.List<String> wanted = new java.util.ArrayList<>(extras);
+        final String desktopUser = user();
+        extrasResult = null;
         state = State.INSTALLING;
         failure = null;
         synchronized (installLog) { installLog.setLength(0); }
@@ -194,7 +211,17 @@ public final class ArchService extends Service {
         });
         new Thread(() -> {
             String error = null;
-            try { installer.install(); }
+            try {
+                java.util.List<String> failed = installer.install(wanted, desktopUser);
+                if (!wanted.isEmpty()) {
+                    StringBuilder text = new StringBuilder();
+                    for (String id : wanted) text.append(failed.contains(id) ? "✗ " : "✓ ").append(ArchRuntime.extraTitle(id))
+                        .append(failed.contains(id) ? ": non installato" : ": installato").append('\n');
+                    if (!failed.isEmpty()) text.append("\nArch e il desktop non sono toccati. Riprova da Pannello di controllo > Programmi aggiuntivi; "
+                        + "dettagli in Stato del sistema.");
+                    extrasResult = text.toString().trim();
+                }
+            }
             catch (Throwable problem) {
                 error = problem.toString();
                 Logs.write(this, "install", "ERRORE: " + android.util.Log.getStackTraceString(problem));

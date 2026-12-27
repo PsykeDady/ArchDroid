@@ -14,6 +14,9 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.zip.GZIPInputStream;
 
@@ -48,10 +51,36 @@ final class Installer {
         listener.log(line);
     }
 
-    /** Runs whichever stages are still missing: rootfs, then Plasma desktop. */
-    void install() throws Exception {
+    /**
+     * Runs whichever stages are still missing: rootfs, Plasma desktop, then the optional
+     * programs in {@code extras}. A failed optional program does not fail the installation.
+     * @param user desktop user (null = none yet), passed to the optional programs' scripts
+     * @return ids of the optional programs that could not be installed
+     */
+    List<String> install(Collection<String> extras, String user) throws Exception {
         if (!runtime.installed()) installRootfs();
         if (!runtime.desktopInstalled()) installDesktop();
+        List<String> failed = new ArrayList<>();
+        for (String[] extra : ArchRuntime.EXTRAS) {
+            String id = extra[0];
+            if (!extras.contains(id) || runtime.extraInstalled(id)) continue;
+            listener.progress("Installazione di " + extra[1], -1, -1);
+            log("Installazione di " + extra[1] + "...");
+            int result;
+            try {
+                runtime.installGuestAssets();
+                result = runtime.run(this::log, "/bin/bash", "/usr/local/lib/archdroid/" + id + "-setup.sh", user == null ? "" : user);
+            } catch (IOException problem) {
+                log(problem.toString());
+                result = -1;
+            }
+            if (result == 0 && runtime.extraInstalled(id)) log(extra[1] + ": installato");
+            else {
+                log("ERRORE: " + extra[1] + " non installato, exit " + result);
+                failed.add(id);
+            }
+        }
+        return failed;
     }
 
     private void installDesktop() throws Exception {

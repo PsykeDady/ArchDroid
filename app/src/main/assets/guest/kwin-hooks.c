@@ -23,6 +23,8 @@
 // internal calls too. Nothing here links libwayland: symbols come from RTLD_NEXT.
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <locale.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -79,8 +81,15 @@ struct wl_proxy *wl_proxy_marshal_array_flags(struct wl_proxy *proxy, uint32_t o
         real = dlsym(RTLD_NEXT, "wl_proxy_marshal_array_flags");
     if (opcode == WL_SURFACE_COMMIT) {
         const char *name = interface_name(proxy);
-        if (name && !strcmp(name, "wl_surface"))
+        if (name && !strcmp(name, "wl_surface")) {
             finish_rendering();
+            // KWin's OpenGL is running: its private GPU settings must not reach its children.
+            static atomic_flag cleaned = ATOMIC_FLAG_INIT;
+            if (gl_finish && getenv("ARCHDROID_GPU_BUFFERS") && !atomic_flag_test_and_set(&cleaned)) {
+                unsetenv("GALLIUM_DRIVER");
+                unsetenv("ARCHDROID_GPU_BUFFERS");
+            }
+        }
     }
     return real(proxy, opcode, interface, version, flags, args);
 }
@@ -115,14 +124,25 @@ static double host_rounding(double scale)
     return (double)(long)(scale * 120 + 0.5) / 120;
 }
 
+// Qt sets the user's locale: files and sockets need "." decimals (Italian would use ",").
+static locale_t c_numbers(void)
+{
+    static locale_t c;
+    if (!c)
+        c = newlocale(LC_ALL_MASK, "C", (locale_t)0);
+    return uselocale(c); // c == 0 only queries
+}
+
 static double host_scale(void)
 {
     const char *path = getenv("ARCHDROID_SCALE_FILE");
     FILE *file = path && *path ? fopen(path, "re") : NULL;
     double scale = 0;
     if (file) {
+        locale_t previous = c_numbers();
         if (fscanf(file, "%lf", &scale) != 1)
             scale = 0;
+        uselocale(previous);
         fclose(file);
     }
     return scale >= 1.0 && scale <= 3.0 ? scale : 0;
@@ -199,7 +219,9 @@ static void notify_host(double scale)
         return;
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
         char line[64];
+        locale_t previous = c_numbers();
         int n = snprintf(line, sizeof(line), "scale %.4f\n", scale);
+        uselocale(previous);
         if (send(fd, line, (size_t)n, MSG_NOSIGNAL) != n)
             fprintf(stderr, "ArchDroid: cannot send the desktop scale to archdroid-display\n");
         else

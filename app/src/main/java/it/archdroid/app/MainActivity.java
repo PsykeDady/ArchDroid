@@ -29,6 +29,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.text.InputType;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -51,12 +52,17 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
     private boolean autoInstall, readyLogged, wantTerminal, wantPanel;
     private DisplayView desktopView;
     private TextView desktopStatus;
+    private LinearLayout desktopSplit;
+    private TouchpadView touchpad;
+    private int keyboardHeight;
     private TextView panelStatus;
     private RadioGroup loginUsers;
     private LinearLayout root;
     private TextView status, log;
     private ProgressBar progress;
     private Button installButton;
+    private LinearLayout extrasView;
+    private final java.util.Map<String, CheckBox> extraBoxes = new java.util.LinkedHashMap<>();
     private ScrollView logScroll;
     private TerminalView terminal;
     private Button ctrlButton, altButton;
@@ -88,7 +94,12 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         // targetSdk 35 is edge-to-edge: keep content clear of bars, cutout and keyboard.
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             // The desktop is full screen and the soft keyboard overlaps it (no KWin resize).
-            if (desktopView != null) { view.setPadding(0, 0, 0, 0); return WindowInsets.CONSUMED; }
+            if (desktopView != null) {
+                view.setPadding(0, 0, 0, 0);
+                keyboardHeight = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                placeTouchpad();
+                return WindowInsets.CONSUMED;
+            }
             Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
             view.setPadding(i.left, i.top, i.right, i.bottom);
             return WindowInsets.CONSUMED;
@@ -128,6 +139,8 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         desktopStatus = null;
         if (desktopView != null) {
             desktopView = null;
+            desktopSplit = null;
+            touchpad = null;
             getWindow().getInsetsController().show(WindowInsets.Type.systemBars());
         }
         root.requestApplyInsets();
@@ -142,14 +155,21 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         desktopView = new DisplayView(this, service.displaySocket(), new DisplayView.Listener() {
             @Override public void firstFrame() { if (desktopStatus != null) desktopStatus.setVisibility(View.GONE); }
             @Override public void scaleChanged(String scale) { if (service != null) service.setScale(scale); }
+            @Override public void toggleTouchpad() { MainActivity.this.toggleTouchpad(); }
         });
         frame.addView(desktopView, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        frame.addView(desktopView.cursor, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         desktopStatus = new TextView(this);
         desktopStatus.setTextSize(18);
         desktopStatus.setTextColor(Color.LTGRAY);
         desktopStatus.setGravity(Gravity.CENTER);
         frame.addView(desktopStatus, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        desktopSplit = new LinearLayout(this);
+        touchpad = new TouchpadView(this, desktopView, this::toggleTouchpad);
+        desktopSplit.addView(frame);
+        desktopSplit.addView(touchpad);
+        placeTouchpad();
+        root.addView(desktopSplit, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         android.view.WindowInsetsController controller = getWindow().getInsetsController();
         controller.hide(WindowInsets.Type.systemBars());
         controller.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -157,6 +177,89 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         desktopView.requestFocus();
         ready("desktop");
         desktopChanged();
+    }
+
+    // ---- touchpad --------------------------------------------------------------
+
+    private static final int TOUCHPAD_MIN = 10, TOUCHPAD_MAX = 50;
+
+    private android.content.SharedPreferences settings() { return getSharedPreferences("archdroid", MODE_PRIVATE); }
+
+    private int touchpadPercent() {
+        return Math.max(TOUCHPAD_MIN, Math.min(TOUCHPAD_MAX, settings().getInt("touchpad_percent", 15)));
+    }
+
+    private void toggleTouchpad() {
+        settings().edit().putBoolean("touchpad", !settings().getBoolean("touchpad", false)).apply();
+        placeTouchpad();
+    }
+
+    /**
+     * The touchpad takes a slice off the longer side: right in landscape, bottom in portrait. The
+     * desktop gets the rest as its new screen size (surfaceChanged), so nothing is covered.
+     */
+    private void placeTouchpad() {
+        if (desktopSplit == null) return;
+        boolean on = settings().getBoolean("touchpad", false);
+        boolean portrait = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT;
+        int percent = touchpadPercent();
+        desktopSplit.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        for (int i = 0; i < 2; i++)
+            desktopSplit.getChildAt(i).setLayoutParams(new LinearLayout.LayoutParams(
+                portrait ? ViewGroup.LayoutParams.MATCH_PARENT : 0, portrait ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
+                i == 0 ? 100 - percent : percent));
+        touchpad.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (!on) desktopView.hidePointer();
+        // The soft keyboard covers the bottom of the screen: keep the pad's buttons above it.
+        touchpad.setPadding(0, 0, 0, portrait ? 0 : keyboardHeight);
+        touchpad.setTranslationY(portrait ? -keyboardHeight : 0);
+        touchpad.invalidate();
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        placeTouchpad();
+    }
+
+    private void chooseTouchpad() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(12), dp(24), 0);
+        CheckBox on = new CheckBox(this);
+        on.setText("Mostra il touchpad accanto al desktop");
+        on.setTextSize(17);
+        on.setChecked(settings().getBoolean("touchpad", false));
+        box.addView(on);
+        TextView size = new TextView(this);
+        size.setTextSize(16);
+        size.setPadding(0, dp(16), 0, dp(8));
+        android.widget.SeekBar bar = new android.widget.SeekBar(this);
+        bar.setMax((TOUCHPAD_MAX - TOUCHPAD_MIN) / 5);
+        android.widget.SeekBar.OnSeekBarChangeListener changed = new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar b, int value, boolean user) {
+                size.setText("Dimensione: " + (TOUCHPAD_MIN + value * 5) + "% dello schermo");
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar b) { }
+            @Override public void onStopTrackingTouch(android.widget.SeekBar b) { }
+        };
+        bar.setOnSeekBarChangeListener(changed);
+        bar.setProgress((touchpadPercent() - TOUCHPAD_MIN) / 5);
+        changed.onProgressChanged(bar, bar.getProgress(), false);
+        box.addView(size);
+        box.addView(bar);
+        TextView help = new TextView(this);
+        help.setTextSize(14);
+        help.setPadding(0, dp(16), 0, 0);
+        help.setText("In orizzontale sta a destra, in verticale in basso.\nNel desktop si apre e si chiude con un tocco a 4 dita; si chiude anche con la × sul touchpad.");
+        box.addView(help);
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Touchpad")
+            .setView(box)
+            .setPositiveButton("Salva", (dialog, which) -> settings().edit()
+                .putBoolean("touchpad", on.isChecked())
+                .putInt("touchpad_percent", TOUCHPAD_MIN + bar.getProgress() * 5).apply())
+            .setNegativeButton("Annulla", null)
+            .show();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -285,6 +388,12 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         if (panelStatus == null) {
             clearScreen();
             LinearLayout col = column();
+            Button back = button("←  Indietro", false);
+            back.setPadding(dp(20), 0, dp(24), 0);
+            back.setOnClickListener(view -> onBackPressed());
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            place.bottomMargin = dp(16);
+            col.addView(back, place);
             col.addView(heading("Pannello di controllo", "KDE Plasma su Arch Linux ARM"));
             col.addView(callout("Qui trovi le configurazioni di ArchDroid. Avvio, arresto e cambio utente si fanno dalla "
                 + "schermata di accesso (o con \"Esci\" in Plasma). Indietro: torna al desktop o all'accesso.", COLOR_ACCENT), blockParams(16));
@@ -295,8 +404,11 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             col.addView(panelStatus);
             String[][] items = {
                 {"Scala desktop", "Dimensione di testi e finestre; si applica subito"},
+                {"Touchpad", "Touchpad sullo schermo accanto al desktop: attivazione e dimensione"},
                 {"Audio e fotocamera", "Permessi Android per microfono e fotocamera nel desktop"},
+                {"Programmi aggiuntivi", "Compatibilità x86 (box64) e Steam"},
                 {"Terminale", "Shell di Arch Linux, senza desktop"},
+                {"Manuale", "Domande frequenti: app che non si aprono, lingua, aggiornamenti"},
                 {"Stato del sistema", "Diagnostica e log"},
                 {"Arresta tutto ed esci", "Chiude desktop, servizio e app"},
             };
@@ -306,8 +418,11 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
                 row.setOnClickListener(view -> {
                     switch (label) {
                         case "Scala desktop": chooseScale(); break;
+                        case "Touchpad": chooseTouchpad(); break;
                         case "Audio e fotocamera": showMedia(); break;
+                        case "Programmi aggiuntivi": chooseExtras(); break;
                         case "Terminale": wantTerminal = true; render(); break;
+                        case "Manuale": showManual(); break;
                         case "Stato del sistema": showStatus(); break;
                         default: quit();
                     }
@@ -317,6 +432,113 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             ready("panel");
         }
         desktopChanged();
+    }
+
+    /** assets/manuale.md: "# " title, "## " question, ``` command block, `code` inline, else one paragraph per line. */
+    private void showManual() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(8), dp(24), dp(16));
+        String title = "Manuale";
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                getAssets().open("manuale.md"), java.nio.charset.StandardCharsets.UTF_8))) {
+            StringBuilder code = null;
+            for (String line; (line = reader.readLine()) != null; ) {
+                if (line.startsWith("```")) {
+                    if (code == null) code = new StringBuilder();
+                    else {
+                        TextView block = manualText(code.toString().trim(), 15, dp(4));
+                        block.setTypeface(Typeface.MONOSPACE);
+                        block.setTextColor(Color.WHITE);
+                        block.setBackgroundColor(COLOR_SURFACE);
+                        block.setPadding(dp(12), dp(10), dp(12), dp(10));
+                        box.addView(block, blockParams(10));
+                        code = null;
+                    }
+                } else if (code != null) code.append(line).append('\n');
+                else if (line.startsWith("## ")) {
+                    TextView question = manualText(line.substring(3), 18, dp(18));
+                    question.setTypeface(Typeface.DEFAULT_BOLD);
+                    question.setTextColor(COLOR_ACCENT);
+                    box.addView(question);
+                } else if (line.startsWith("# ")) title = line.substring(2);
+                else if (!line.isEmpty()) {
+                    android.text.SpannableStringBuilder text = new android.text.SpannableStringBuilder();
+                    String[] parts = line.split("`", -1);
+                    for (int i = 0; i < parts.length; i++) {
+                        int start = text.length();
+                        text.append(parts[i]);
+                        if (i % 2 == 1) text.setSpan(new android.text.style.TypefaceSpan("monospace"), start, text.length(), 0);
+                    }
+                    box.addView(manualText(text, 15, dp(4)));
+                }
+            }
+        } catch (java.io.IOException problem) {
+            box.addView(manualText("Manuale non leggibile: " + problem.getMessage(), 15, 0));
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        new AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("Chiudi", null).show();
+    }
+
+    private TextView manualText(CharSequence text, int size, int top) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setPadding(0, top, 0, dp(6));
+        view.setTextIsSelectable(true);
+        return view;
+    }
+
+    /** One checkbox per optional program; installed ones are checked and disabled. */
+    private LinearLayout extrasForm(java.util.Map<String, CheckBox> boxes) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        for (String[] extra : ArchRuntime.EXTRAS) {
+            boolean installed = service.runtime().extraInstalled(extra[0]);
+            CheckBox box = new CheckBox(this);
+            box.setText(extra[1] + (installed ? " · installato" : ""));
+            box.setTextSize(16);
+            box.setChecked(installed);
+            box.setEnabled(!installed);
+            TextView detail = new TextView(this);
+            detail.setText(extra[2]);
+            detail.setTextSize(13);
+            detail.setTextColor(COLOR_MUTED);
+            detail.setPadding(dp(34), 0, 0, dp(10));
+            form.addView(box);
+            form.addView(detail);
+            if (!installed) boxes.put(extra[0], box);
+        }
+        return form;
+    }
+
+    private static java.util.List<String> checked(java.util.Map<String, CheckBox> boxes) {
+        java.util.List<String> ids = new java.util.ArrayList<>();
+        for (java.util.Map.Entry<String, CheckBox> entry : boxes.entrySet()) if (entry.getValue().isChecked()) ids.add(entry.getKey());
+        return ids;
+    }
+
+    private void chooseExtras() {
+        java.util.Map<String, CheckBox> boxes = new java.util.LinkedHashMap<>();
+        LinearLayout form = extrasForm(boxes);
+        form.setPadding(dp(20), dp(8), dp(20), 0);
+        boolean busy = service.desktop() == ArchService.Desktop.RUNNING || service.desktop() == ArchService.Desktop.STARTING;
+        TextView note = new TextView(this);
+        note.setText(busy ? "Prima esci da Plasma: l'installazione aggiorna anche i pacchetti di Arch."
+            : "Serve la connessione. Vengono aggiornati anche i pacchetti di Arch; utenti e file restano.");
+        form.addView(note);
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Programmi aggiuntivi").setView(form).setNegativeButton("Chiudi", null);
+        if (!busy && !boxes.isEmpty()) dialog.setPositiveButton("Installa", (shown, which) -> {
+            service.install(checked(boxes));
+            render();
+        });
+        dialog.show();
+    }
+
+    private void showExtrasResult() {
+        String result = service.takeExtrasResult();
+        if (result != null) new AlertDialog.Builder(this).setTitle("Programmi aggiuntivi").setMessage(result).setPositiveButton("Chiudi", null).show();
     }
 
     /** The nested KWin takes its scale from the app (fractional-scale of archdroid-display). */
@@ -365,7 +587,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         String text = "Desktop " + state + (message == null || message.isEmpty() ? "" : " · " + message);
         if (panelStatus != null) panelStatus.setText(text);
         if (desktopStatus != null) {
-            String hint = "\n\nIndietro: pannello di controllo · 2 dita: clic destro / scorri · 3 dita: tastiera";
+            String hint = "\n\nIndietro: pannello di controllo · 2 dita: clic destro / scorri · 3 dita: tastiera · 4 dita: touchpad";
             if (service.desktop() == ArchService.Desktop.FAILED)
                 desktopStatus.setText("Errore del desktop: " + service.desktopMessage() + "\n\nPremi Indietro per il pannello (Stato del sistema).");
             else desktopStatus.setText("Avvio di KDE Plasma...\n" + service.desktopMessage() + hint);
@@ -391,8 +613,12 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             progress.setMax(1000);
             progress.setPadding(pad, 0, pad, dp(8));
             root.addView(progress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            extraBoxes.clear();
+            extrasView = extrasForm(extraBoxes);
+            extrasView.setPadding(pad, 0, pad, 0);
+            root.addView(extrasView);
             installButton = new Button(this);
-            installButton.setOnClickListener(view -> { if (service != null) { service.install(); installChanged(); } });
+            installButton.setOnClickListener(view -> { if (service != null) { service.install(checked(extraBoxes)); installChanged(); } });
             LinearLayout.LayoutParams wrap = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             wrap.leftMargin = pad;
             root.addView(installButton, wrap);
@@ -406,14 +632,14 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             logScroll.addView(log);
             root.addView(logScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
             ready("installer");
-            if (autoInstall) { autoInstall = false; service.install(); }
+            if (autoInstall) { autoInstall = false; service.install(checked(extraBoxes)); }
         }
         installChanged();
     }
 
     @Override public void installChanged() {
         if (service == null) return;
-        if (service.runtime().desktopInstalled() && service.state() != ArchService.State.INSTALLING) { render(); return; }
+        if (service.runtime().desktopInstalled() && service.state() != ArchService.State.INSTALLING) { render(); showExtrasResult(); return; }
         if (status == null) { showInstaller(); return; }
         ArchService.State state = service.state();
         long done = service.done(), total = service.total();
@@ -429,15 +655,18 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             progress.setIndeterminate(false);
             progress.setProgress(0);
         } else {
-            status.setText((service.runtime().installed() ? "Arch Linux è installato; manca il desktop KDE Plasma. "
+            if (service.runtime().desktopPresent()) status.setText("I componenti del desktop vanno aggiornati a questa versione di ArchDroid, insieme ai pacchetti "
+                + "di Arch. Utenti, file e programmi restano. Spazio libero: " + free + " MiB. Serve la connessione; bastano di solito pochi minuti.");
+            else status.setText((service.runtime().installed() ? "Arch Linux è installato; manca il desktop KDE Plasma. "
                 : "Verranno installati Arch Linux ARM (download ~0,9 GB) e KDE Plasma dai repository ufficiali (~1 GB). ")
                 + "Spazio libero: " + free + " MiB (servono almeno 6 GB). Si consiglia il Wi-Fi; richiede 15-30 minuti.");
             progress.setIndeterminate(false);
             progress.setProgress(0);
         }
         progress.setVisibility(state == ArchService.State.INSTALLING ? View.VISIBLE : View.INVISIBLE);
+        extrasView.setVisibility(state == ArchService.State.INSTALLING ? View.GONE : View.VISIBLE);
         installButton.setEnabled(state != ArchService.State.INSTALLING);
-        installButton.setText(state == ArchService.State.FAILED ? "Riprova installazione" : "Installa");
+        installButton.setText(state == ArchService.State.FAILED ? "Riprova installazione" : service.runtime().desktopPresent() ? "Aggiorna" : "Installa");
         String text = service.installLog();
         if (!text.contentEquals(log.getText())) {
             log.setText(text);
@@ -799,9 +1028,10 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
     /** Desktop gestures (DisplayView): shown on the login screen, where there is time to read them. */
     private View gestureHelp() {
         String[][] rows = {
-            {"1 dito", "tocco = clic · trascina = sposta/seleziona · tieni premuto = menu"},
+            {"1 dito", "tocco = clic · trascina = scorri/sposta · tieni premuto e trascina = seleziona · tieni premuto e alza = menu"},
             {"2 dita", "tocco = clic destro · trascina = scorri"},
             {"3 dita", "tocco = mostra/nascondi la tastiera"},
+            {"4 dita", "tocco = mostra/nascondi il touchpad"},
             {"Indietro", "dal desktop apre il Pannello di controllo"},
         };
         LinearLayout box = new LinearLayout(this);

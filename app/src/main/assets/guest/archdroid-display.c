@@ -17,6 +17,8 @@
 //                  ptr move X Y | ptr button LINUX_CODE 0|1 | ptr axis DX DY | key EVDEV 0|1
 //     host -> app: frame SEQ W H FILE   (FILE in the same directory as the socket)
 //                  scale S              (scale changed: the app keeps it for next start)
+//                  cursor none | cursor W H HOTX HOTY FILE   (premultiplied RGBA, device pixels:
+//                  drawn by the app at the pointer, no new frame needed)
 //     app -> host also: scale S         (live change; also on ARCHDROID_CONTROL_SOCKET)
 //   Frames are flow controlled: the next frame is written only after the ack,
 //   so the app never reads a file being written. Coordinates are device pixels.
@@ -26,6 +28,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/dma-buf.h>
 #include <math.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -34,6 +37,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -90,6 +94,7 @@ struct buffer {
     int32_t width, height;
     void *map;
     size_t map_size;
+    bool stale; // attached again: the GPU may have drawn since the last read
     uint8_t rgba[4];
 };
 
@@ -113,6 +118,10 @@ static void buffer_resource_destroy(struct wl_resource *resource)
         close(buffer->fd);
     free(buffer);
 }
+
+// ARCHDROID_DMABUF_COHERENT=1 (session.sh, from gpu-probe): GPU writes need no cache maintenance,
+// which costs 5-20 ms per frame.
+static bool dmabuf_coherent;
 
 struct pixels {
     const uint8_t *data;
@@ -143,6 +152,13 @@ static bool buffer_pixels(struct wl_resource *resource, struct pixels *out)
         }
         if (b->map == MAP_FAILED)
             return false;
+        if (b->stale && !dmabuf_coherent) { // drop old cache lines (real dma-bufs only; a memfd answers ENOTTY)
+            struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
+            ioctl(b->fd, DMA_BUF_IOCTL_SYNC, &sync);
+            sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+            ioctl(b->fd, DMA_BUF_IOCTL_SYNC, &sync);
+            b->stale = false;
+        }
         out->data = (const uint8_t *)b->map + b->offset;
         out->width = b->width;
         out->height = b->height;
@@ -215,7 +231,8 @@ struct surface {
     // pending (double-buffered) state
     struct bufref pending_buffer;
     bool pending_attach;
-    bool pending_damage;
+    bool pending_damage;              // whole surface
+    struct rect pending_rect;         // buffer pixels (damage_buffer), bounding box; w = 0: none
     struct wl_list pending_frames;    // wl_callback resources
     struct wl_list pending_feedbacks; // wp_presentation_feedback resources
     bool pending_viewport_set;
@@ -248,6 +265,9 @@ struct host {
     char *keymap;
     size_t keymap_size;
     bool pointer_entered;
+    struct surface *cursor; // set by KWin with wl_pointer.set_cursor; NULL = hidden
+    int32_t cursor_x, cursor_y; // hot spot, logical
+    uint32_t cursor_seq;
     // frame callbacks/feedbacks committed but not yet shown, and shown but not acknowledged
     struct wl_list pending_frames, pending_feedbacks, inflight_frames, inflight_feedbacks;
     struct wl_event_source *idle_timer;
@@ -278,22 +298,35 @@ static void unlink_resource(struct wl_resource *r)
 
 static void compose_and_send(void);
 static void schedule_idle(void);
+static void send_cursor(void);
 
 // ---------------------------------------------------------------- damage
 
+static struct rect rect_union(struct rect a, struct rect b)
+{
+    if (b.w <= 0 || b.h <= 0)
+        return a;
+    if (a.w <= 0 || a.h <= 0)
+        return b;
+    int32_t x1 = a.x < b.x ? a.x : b.x;
+    int32_t y1 = a.y < b.y ? a.y : b.y;
+    int32_t x2 = a.x + a.w > b.x + b.w ? a.x + a.w : b.x + b.w;
+    int32_t y2 = a.y + a.h > b.y + b.h ? a.y + a.h : b.y + b.h;
+    return (struct rect){x1, y1, x2 - x1, y2 - y1};
+}
+
+static struct rect rect_intersect(struct rect a, struct rect b)
+{
+    int32_t x1 = a.x > b.x ? a.x : b.x;
+    int32_t y1 = a.y > b.y ? a.y : b.y;
+    int32_t x2 = a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w;
+    int32_t y2 = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
+    return x2 > x1 && y2 > y1 ? (struct rect){x1, y1, x2 - x1, y2 - y1} : (struct rect){0, 0, 0, 0};
+}
+
 static void damage_add(struct rect r)
 {
-    if (r.w <= 0 || r.h <= 0)
-        return;
-    if (H.damage.w <= 0 || H.damage.h <= 0) {
-        H.damage = r;
-        return;
-    }
-    int32_t x1 = H.damage.x < r.x ? H.damage.x : r.x;
-    int32_t y1 = H.damage.y < r.y ? H.damage.y : r.y;
-    int32_t x2 = H.damage.x + H.damage.w > r.x + r.w ? H.damage.x + H.damage.w : r.x + r.w;
-    int32_t y2 = H.damage.y + H.damage.h > r.y + r.h ? H.damage.y + H.damage.h : r.y + r.h;
-    H.damage = (struct rect){x1, y1, x2 - x1, y2 - y1};
+    H.damage = rect_union(H.damage, r);
 }
 
 static void damage_full(void)
@@ -606,12 +639,27 @@ static void surface_attach(struct wl_client *c, struct wl_resource *r, struct wl
     struct surface *s = surface_from(r);
     bufref_set(&s->pending_buffer, buffer);
     s->pending_attach = true;
+    if (buffer && wl_resource_instance_of(buffer, &wl_buffer_interface, &dmabuf_buffer_impl))
+        ((struct buffer *)wl_resource_get_user_data(buffer))->stale = true;
 }
 
 static void surface_damage(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h)
 {
     (void)c, (void)x, (void)y, (void)w, (void)h;
     surface_from(r)->pending_damage = true;
+}
+
+static void surface_damage_buffer(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    (void)c;
+    const int32_t limit = 1 << 20; // clients may send INT32_MAX for "everything"
+    struct surface *s = surface_from(r);
+    if (w <= 0 || h <= 0)
+        return;
+    if (x < 0 || y < 0 || x > limit || y > limit || w > limit || h > limit)
+        s->pending_damage = true;
+    else
+        s->pending_rect = rect_union(s->pending_rect, (struct rect){x, y, w, h});
 }
 
 static void surface_frame(struct wl_client *c, struct wl_resource *r, uint32_t id)
@@ -638,11 +686,25 @@ static struct surface *root_of(struct surface *s)
     return s;
 }
 
+// Part of the output that a surface covers now (empty without a buffer).
+static struct rect surface_extent(struct surface *s, struct pixels *px)
+{
+    struct rect dst;
+    int32_t ox = 0, oy = 0;
+    for (struct surface *p = s->parent; p; p = p->parent) {
+        ox += (int32_t)lround(p->x * H.scale);
+        oy += (int32_t)lround(p->y * H.scale);
+    }
+    return surface_geometry(s, ox, oy, &dst, px) ? dst : (struct rect){0, 0, 0, 0};
+}
+
 static void surface_commit(struct wl_client *c, struct wl_resource *r)
 {
     (void)c;
     struct surface *s = surface_from(r);
     bool geometry_changed = false;
+    struct pixels px;
+    const struct rect before = surface_extent(s, &px);
     if (s->pending_attach) {
         if (!!s->buffer.resource != !!s->pending_buffer.resource)
             geometry_changed = true;
@@ -666,23 +728,25 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r)
     }
     struct surface *root = root_of(s);
     const bool visible = root && root == H.toplevel;
-    if (visible && (geometry_changed || s->pending_damage)) {
-        // Layers are full-screen in practice; track a bounding box per frame.
-        if (geometry_changed) {
-            damage_full();
+    if (visible && (geometry_changed || s->pending_damage || s->pending_rect.w > 0)) {
+        // One bounding box per frame.
+        const struct rect now = surface_extent(s, &px);
+        const double sw = s->src[2] > 0 ? s->src[2] : px.width, sh = s->src[2] > 0 ? s->src[3] : px.height;
+        if (geometry_changed && !wl_list_empty(&s->children)) {
+            damage_full(); // the children moved too
+        } else if (now.w > 0 && !geometry_changed && !s->pending_damage && fabs(sw - now.w) < 0.5 && fabs(sh - now.h) < 0.5) {
+            // Same rule as blit(): buffer pixels map 1:1 to the output.
+            struct rect d = s->pending_rect;
+            d.x += now.x - (s->src[2] > 0 ? (int32_t)lround(s->src[0]) : 0);
+            d.y += now.y - (s->src[2] > 0 ? (int32_t)lround(s->src[1]) : 0);
+            damage_add(rect_intersect(d, now));
         } else {
-            struct rect dst;
-            struct pixels px;
-            int32_t ox = 0, oy = 0;
-            for (struct surface *p = s->parent; p; p = p->parent) {
-                ox += (int32_t)lround(p->x * H.scale);
-                oy += (int32_t)lround(p->y * H.scale);
-            }
-            if (surface_geometry(s, ox, oy, &dst, &px))
-                damage_add(dst);
+            damage_add(before);
+            damage_add(now);
         }
     }
     s->pending_damage = false;
+    s->pending_rect = (struct rect){0, 0, 0, 0};
     // Frame callbacks of any surface in the tree are released with the next shown frame.
     move_list(&H.pending_frames, &s->pending_frames);
     move_list(&H.pending_feedbacks, &s->pending_feedbacks);
@@ -699,6 +763,8 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r)
     } else if (!visible) {
         schedule_idle();
     }
+    if (s == H.cursor)
+        send_cursor();
 }
 
 static void surface_set_buffer_transform(struct wl_client *c, struct wl_resource *r, int32_t t)
@@ -726,7 +792,7 @@ static const struct wl_surface_interface surface_impl = {
     .commit = surface_commit,
     .set_buffer_transform = surface_set_buffer_transform,
     .set_buffer_scale = surface_set_buffer_scale,
-    .damage_buffer = surface_damage,
+    .damage_buffer = surface_damage_buffer,
     .offset = surface_offset,
 };
 
@@ -744,6 +810,8 @@ static void surface_resource_destroy(struct wl_resource *resource)
         H.toplevel = NULL;
         H.pointer_entered = false;
     }
+    if (H.cursor == s)
+        H.cursor = NULL;
     if (s->parent)
         wl_list_remove(&s->child_link);
     struct surface *child, *tmp;
@@ -1528,10 +1596,64 @@ static void bind_dmabuf(struct wl_client *c, void *data, uint32_t version, uint3
 
 // ---------------------------------------------------------------- seat
 
+static void send_cursor(void)
+{
+    struct rect dst;
+    struct pixels px;
+    if (H.app_fd < 0)
+        return;
+    if (!H.cursor || !surface_geometry(H.cursor, 0, 0, &dst, &px) || px.solid || dst.w > 1024 || dst.h > 1024) {
+        send_line("cursor none\n");
+        return;
+    }
+    size_t size = (size_t)dst.w * dst.h * 4;
+    uint8_t *image = calloc(1, size);
+    if (!image)
+        return;
+    const double *src = H.cursor->src;
+    double sx = 0, sy = 0, sw = px.width, sh = px.height;
+    if (src[2] > 0)
+        sx = src[0], sy = src[1], sw = src[2], sh = src[3];
+    for (int32_t y = 0; y < dst.h; y++) {
+        int32_t by = (int32_t)(sy + (y + 0.5) * sh / dst.h);
+        for (int32_t x = 0; x < dst.w; x++) {
+            int32_t bx = (int32_t)(sx + (x + 0.5) * sw / dst.w);
+            if (bx < 0 || by < 0 || bx >= px.width || by >= px.height)
+                continue;
+            const uint8_t *sp = px.data + (size_t)by * px.stride + (size_t)bx * 4;
+            uint8_t *dp = image + ((size_t)y * dst.w + x) * 4;
+            dp[0] = sp[px.bgra ? 2 : 0];
+            dp[1] = sp[1];
+            dp[2] = sp[px.bgra ? 0 : 2];
+            dp[3] = px.alpha ? sp[3] : 255;
+        }
+    }
+    // A few names in turn: the app may still be reading the previous image.
+    char name[32], path[512];
+    snprintf(name, sizeof(name), "cursor-%u", H.cursor_seq++ % 8);
+    snprintf(path, sizeof(path), "%s/%s", H.dir, name);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        if (write(fd, image, size) == (ssize_t)size)
+            send_line("cursor %d %d %d %d %s\n", dst.w, dst.h, (int)lround(H.cursor_x * H.scale),
+                      (int)lround(H.cursor_y * H.scale), name);
+        close(fd);
+    }
+    free(image);
+}
+
 static void pointer_set_cursor(struct wl_client *c, struct wl_resource *r, uint32_t serial, struct wl_resource *surface,
                                int32_t x, int32_t y)
 {
-    (void)c, (void)r, (void)serial, (void)surface, (void)x, (void)y;
+    (void)c, (void)r, (void)serial;
+    struct surface *s = surface_from(surface);
+    if (s == H.cursor && x == H.cursor_x && y == H.cursor_y)
+        return;
+    H.cursor = s;
+    H.cursor_x = x;
+    H.cursor_y = y;
+    if (!s || s->buffer.resource) // otherwise its first commit sends it
+        send_cursor();
 }
 
 static const struct wl_pointer_interface pointer_impl = {
@@ -1679,8 +1801,8 @@ static void input_pointer_move(double x, double y)
             continue;
         if (!H.pointer_entered)
             wl_pointer_send_enter(p, wl_display_next_serial(H.display), H.toplevel->resource, to_logical(x), to_logical(y));
-        else
-            wl_pointer_send_motion(p, now_ms(), to_logical(x), to_logical(y));
+        // Also after enter: KWin ignores the position in it, so the first click would land elsewhere.
+        wl_pointer_send_motion(p, now_ms(), to_logical(x), to_logical(y));
         pointer_frame(p);
     }
     H.pointer_entered = true;
@@ -1897,6 +2019,8 @@ static int app_accept(int fd, uint32_t mask, void *data)
     H.busy = false;
     H.need_full = true;
     logf_("app connected");
+    if (H.cursor)
+        send_cursor();
     compose_and_send();
     return 0;
 }
@@ -1984,6 +2108,8 @@ static int on_signal(int sig, void *data)
 int main(void)
 {
     H.app_fd = H.listen_fd = H.control_fd = -1;
+    const char *coherent = getenv("ARCHDROID_DMABUF_COHERENT");
+    dmabuf_coherent = coherent && *coherent == '1';
     const char *scale = getenv("ARCHDROID_SCALE");
     H.scale = scale ? atof(scale) : 1.0;
     if (!(H.scale >= 1.0 && H.scale <= 4.0))

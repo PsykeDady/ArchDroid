@@ -37,9 +37,9 @@ final class ArchRuntime {
     boolean installed() { return marker.isFile() && new File(rootfs, "usr/bin/bash").exists(); }
     /**
      * Revision of desktop-setup.sh's package set, stored in {@link #desktopMarker}. Raising it
-     * makes existing installs rerun the desktop stage (2 = kscreen, 3 = powerdevil, 4 = sudo, 5 = pipewire + plasma-pa, 6 = camera + Turnip GPU).
+     * makes existing installs rerun the desktop stage (2 = kscreen, 3 = powerdevil, 4 = sudo, 5 = pipewire + plasma-pa, 6 = camera + Turnip GPU, 7 = inetutils).
      */
-    static final String DESKTOP_SETUP = "6";
+    static final String DESKTOP_SETUP = "7";
 
     boolean desktopInstalled() {
         if (!installed() || !new File(rootfs, "usr/bin/kwin_wayland").exists()) return false;
@@ -49,6 +49,22 @@ final class ArchRuntime {
             return false;
         }
     }
+
+    /** Optional programs: {id, title, description}. Installed by guest script ID-setup.sh, which leaves extras/ID. */
+    static final String[][] EXTRAS = {
+        {"box64", "Compatibilità x86 (box64)", "Esegue programmi Linux per PC x86-64. Compilato sul tablet: alcuni minuti"},
+        {"steam", "Steam ARM64 (sperimentale)", "Client ufficiale di Valve per ARM64, non supportato da Valve. Circa 2 GB più i giochi"},
+    };
+
+    static String extraTitle(String id) {
+        for (String[] extra : EXTRAS) if (extra[0].equals(id)) return extra[1];
+        return id;
+    }
+
+    boolean extraInstalled(String id) { return new File(rootfs, "usr/local/lib/archdroid/extras/" + id).isFile(); }
+
+    /** The desktop was installed before: a missing marker means an update of its components. */
+    boolean desktopPresent() { return installed() && desktopMarker.isFile() && new File(rootfs, "usr/bin/kwin_wayland").exists(); }
 
     /** Copies the guest-side scripts shipped in the APK; rerun at every start so updates apply. */
     void installGuestAssets() throws IOException {
@@ -119,14 +135,41 @@ final class ArchRuntime {
             "-b", new File(rootfs, "tmp") + ":/dev/shm"));
         for (String file : new String[] {"loadavg", "stat", "uptime", "version", "vmstat"})
             if (!new File("/proc/" + file).canRead()) { a.add("-b"); a.add(new File(fakeProc, file) + ":/proc/" + file); }
+        // Android's kernel always says "localhost" and only root may change it: PRoot answers uname()
+        // with the name in the guest's /etc/hostname (read at every start; the rest stays real).
+        String host = hostName();
+        if (!host.isEmpty()) {
+            android.system.StructUtsname u = android.system.Os.uname();
+            a.addAll(Arrays.asList("-k", "\\" + String.join("\\", u.sysname, host, u.release, u.version, u.machine, "localdomain", "-1") + "\\",
+                "-b", new File(rootfs, "etc/hostname") + ":/proc/sys/kernel/hostname"));
+        }
         if (shared != null && (shared.isDirectory() || shared.mkdirs())) { a.add("-b"); a.add(shared + ":/mnt/android"); }
         a.addAll(Arrays.asList("-w", home));
         if (!root) a.addAll(Arrays.asList("/usr/bin/setpriv", "--reuid=" + user, "--regid=users", "--init-groups"));
         a.addAll(Arrays.asList("/usr/bin/env", "-i", "HOME=" + home, "USER=" + name, "LOGNAME=" + name,
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/bin", "TERM=" + term, "COLORTERM=truecolor",
-            "LANG=C.UTF-8", "TMPDIR=/tmp", "SHELL=/bin/bash"));
+            "LANG=C.UTF-8", "ARCHDROID_LOCALE=" + tabletLocale(), "TMPDIR=/tmp", "SHELL=/bin/bash"));
         a.addAll(Arrays.asList(guest));
         return a;
+    }
+
+    /** First line of the guest's /etc/hostname, or empty if missing or not a valid host name. */
+    private String hostName() {
+        try {
+            for (String line : Files.readAllLines(new File(rootfs, "etc/hostname").toPath(), StandardCharsets.UTF_8)) {
+                line = line.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                return line.matches("[A-Za-z0-9]([A-Za-z0-9.-]{0,62}[A-Za-z0-9])?") ? line : "";
+            }
+        } catch (IOException | RuntimeException ignored) { }
+        return "";
+    }
+
+    /** Tablet language as a glibc locale name (archdroid-locale.sh checks that it exists), or empty. */
+    private static String tabletLocale() {
+        java.util.Locale l = java.util.Locale.getDefault();
+        String name = l.getLanguage() + "_" + l.getCountry();
+        return name.matches("[a-z]{2,3}_[A-Z]{2}") ? name + ".UTF-8" : "";
     }
 
     /** Valid names for new guest users (what useradd accepts, minus the corner cases). */

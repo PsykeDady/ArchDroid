@@ -11,14 +11,20 @@
 //   ioctl(placeholder, UDMABUF_CREATE, {memfd, offset 0}) -> dup(memfd)
 //   ioctl(non-dma-buf, DMA_BUF_IOCTL_SYNC) -> 0 (CPU memory is coherent)
 // Non-zero offsets are refused (EINVAL): callers fall back to plain copies.
+//
+// With ARCHDROID_GPU_BUFFERS=1 (session.sh, after gpu-probe) KWin draws on the GPU, which cannot
+// use a memfd. KWin's own buffers (memfd_create("udmabuf"), then ftruncate) become real dma-bufs
+// from /dev/dma_heap/system, under the same file descriptor. Client memory is refused: copied.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/dma-buf.h>
+#include <linux/dma-heap.h>
 #include <linux/udmabuf.h>
 #include <stdarg.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -187,16 +193,108 @@ int stat(const char *path, struct stat *st)
     return real_stat(path, st);
 }
 
+static int gpu_buffers(void);
+static void forget_own(int fd);
+
 int close(int fd)
 {
     if (is_fake(fd))
         forget(fd);
+    if (gpu_buffers())
+        forget_own(fd);
     REAL(close);
     return real_close(fd);
 }
 
+// ---------------------------------------------------------------- GPU buffers
+
+static _Atomic int own[MAX_TRACKED]; // KWin's allocations in progress: fd + 1, 0 = free slot
+
+static int gpu_buffers(void)
+{
+    static int enabled = -1; // read once: kwin-hooks removes the variable for KWin's children
+    if (enabled < 0) {
+        const char *value = getenv("ARCHDROID_GPU_BUFFERS");
+        enabled = value && *value == '1';
+    }
+    return enabled;
+}
+
+__attribute__((constructor)) static void read_settings(void)
+{
+    gpu_buffers();
+}
+
+static int is_own(int fd)
+{
+    for (int i = 0; i < MAX_TRACKED; i++)
+        if (fd >= 0 && atomic_load(&own[i]) == fd + 1)
+            return 1;
+    return 0;
+}
+
+static void forget_own(int fd)
+{
+    for (int i = 0; i < MAX_TRACKED; i++) {
+        int expected = fd + 1;
+        atomic_compare_exchange_strong(&own[i], &expected, 0);
+    }
+}
+
+int memfd_create(const char *name, unsigned int flags)
+{
+    REAL(memfd_create);
+    int fd = real_memfd_create(name, flags);
+    if (fd >= 0 && gpu_buffers() && !strcmp(name, "udmabuf"))
+        for (int i = 0; i < MAX_TRACKED; i++) {
+            int expected = 0;
+            if (atomic_compare_exchange_strong(&own[i], &expected, fd + 1))
+                break;
+        }
+    return fd;
+}
+
+int ftruncate(int fd, off_t size)
+{
+    REAL(ftruncate);
+    if (!is_own(fd))
+        return real_ftruncate(fd, size);
+    int heap = open("/dev/dma_heap/system", O_RDONLY | O_CLOEXEC);
+    if (heap < 0)
+        return -1;
+    struct dma_heap_allocation_data data = {.len = (size_t)size, .fd_flags = O_RDWR | O_CLOEXEC};
+    REAL(ioctl);
+    int result = real_ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &data);
+    int saved = errno;
+    REAL(close);
+    real_close(heap);
+    if (result == 0) {
+        result = dup3((int)data.fd, fd, O_CLOEXEC) < 0 ? -1 : 0;
+        saved = errno;
+        real_close((int)data.fd);
+    }
+    errno = saved;
+    return result;
+}
+
+int fcntl(int fd, int command, ...)
+{
+    va_list ap;
+    va_start(ap, command);
+    long arg = va_arg(ap, long);
+    va_end(ap);
+    if (command == F_ADD_SEALS && is_own(fd))
+        return 0; // a dma-buf cannot shrink
+    REAL(fcntl);
+    return real_fcntl(fd, command, arg);
+}
+
 static int fake_create(struct udmabuf_create *create)
 {
+    if (gpu_buffers() && !is_own((int)create->memfd)) {
+        errno = EINVAL;
+        return -1;
+    }
     if (create->offset != 0) {
         errno = EINVAL;
         return -1;

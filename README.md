@@ -1,12 +1,16 @@
 # ArchDroid
 
+> [!NOTE]
+> **Questo progetto è vibe coded.** Il codice è scritto in gran parte da agenti AI, guidati e provati su un tablet reale da PsykeDady. Usalo sapendolo: può contenere errori e non ha avuto una revisione indipendente.
+
 Arch Linux ARM64 su tablet Android senza root (HONOR ROD2-W09 / Android 16).
 
-**APK autonomo `it.archdroid.app`**: installa il rootfs ufficiale Arch Linux ARM
-tramite PRoot e KDE Plasma 6.7.5 (snapshot di pacchetti congelato); aprendo
-l'app si vede il desktop Plasma, mostrato tramite l'app Termux:X11. Include anche
-un terminale integrato. Termux non serve a runtime.
+**APK autonomo `it.archdroid.app`**: installa sul tablet, senza PC, il rootfs ufficiale
+Arch Linux ARM tramite PRoot e KDE Plasma (6.8 o successivo) dai repository ufficiali; aprendo
+l'app si vede il desktop Plasma. Include un terminale e, a scelta, box64 (programmi Linux x86)
+e il client Steam ARM64 (sperimentale). Termux e Termux:X11 non servono.
 Compilazione, uso, architettura e limiti: [docs/apk-launcher.md](docs/apk-launcher.md).
+Domande frequenti (le stesse del Manuale nell'app): [manuale.md](app/src/main/assets/manuale.md).
 Il percorso storico Termux + Termux:X11 è descritto più sotto.
 
 ## Toolchain locale
@@ -74,3 +78,30 @@ physical device nel guest**. Zink e KWin GPU non sono stati tentati; Plasma
 resta su QPainter software. Dettagli, stop condition e comandi riproducibili:
 [docs/gpu-progress.md](docs/gpu-progress.md). Eseguire `./scripts/gpu-doctor.sh`
 per una raccolta separata di Android, KGSL, GL/EGL, Vulkan e KWin.
+
+## Crediti: DroidDeck
+
+[DroidDeck](https://github.com/Droid-Deck/DroidDeck) (GPL-3.0) porta Steam su Android con un'architettura simile. ArchDroid non lo include, ma ne riprende **un file** e diverse conoscenze.
+
+**Codice ripreso:** `tools/linuxfs/preload/noexec.c`, commit [`af96a3d`](https://github.com/Droid-Deck/DroidDeck/blob/af96a3d2f5c09c948a547042c814636b4a397ada/tools/linuxfs/preload/noexec.c), autori: i contributori di DroidDeck. È il nostro `proton-shim.c`, con l'aggiunta di un commento e della funzione `sigaction()`. Permette a Proton di caricare i programmi Windows, che altrimenti Android blocca.
+
+**Idee riprese in PRoot, con codice riscritto da noi** (`patches/proot/`, sulla versione 5.1.107.105 di Termux): fermare solo gli `ioctl` che PRoot modifica davvero (loro patch `0013`) e trovare subito il processo fermato (loro patch `0001`). Entrambe derivano a loro volta da WinNative. Le altre loro patch per PRoot non le usiamo: alcune sono già coperte dalla versione più recente di Termux.
+
+**Altre conoscenze, con codice nostro:** dalla sua documentazione e dai suoi script abbiamo imparato come far partire il client Steam ARM64 di Valve sotto PRoot:
+
+| Cosa | Dove lo usiamo |
+|---|---|
+| Canale `steamdeck_*` con l'opzione `-steamdeck`, e codice di uscita 42 come richiesta di riavvio | `steam-launch.sh`, `steam-client.py` |
+| `STEAM_STEAMRT_RECURSION_GUARD=1`, perché il container di Valve non può partire su Android | `steam-launch.sh` |
+| Nascondere al client il tracer di PRoot (`TracerPid`); la nostra implementazione è scritta da zero | `steam-shim.c` |
+| `get_robust_list`, che Android nega alle app: il client va in crash senza una risposta ricavata da glibc; anche qui codice nostro | `steam-shim.c` |
+| Proton funziona anche avviato direttamente, senza il container di Valve | `steam-run.sh`, `steam-shim.c` |
+| Quali pacchetti del manifest servono e i percorsi con `\` negli archivi | `steam-client.py` |
+
+I file sono in `app/src/main/assets/guest/`. Se riprenderemo altro codice o patch, saranno elencati qui con file, autore e commit di origine.
+
+## Licenza
+
+ArchDroid è software libero, distribuito secondo la GNU General Public License versione 3 o, a scelta, qualsiasi versione successiva (`GPL-3.0-or-later`). Il testo completo è in [LICENSE](LICENSE); i componenti di terze parti sono elencati in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+Copyright (C) 2026 PsykeDady. Il programma è fornito senza alcuna garanzia.

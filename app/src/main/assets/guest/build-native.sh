@@ -3,6 +3,7 @@
 # (copied to /usr/local/lib/archdroid on every start). Rebuilds only what changed.
 #   archdroid-display  host compositor between kwin_wayland and the Android app
 #   udmabuf-shim.so    userspace /dev/udmabuf for KWin's software render device
+#   gpu-probe          can the GPU draw into shared memory? (else KWin uses the processor)
 #   udev-nested.so     udev monitor fallback for PRoot
 #   kwin-hooks.so      glFinish before commits, Plasma display-settings scale -> host
 #   archdroid-upower   org.freedesktop.UPower on the private system bus (Android battery)
@@ -35,10 +36,38 @@ if changed "$lib/udmabuf-shim.so" "$lib/udmabuf-shim.c"; then
     commit "$lib/udmabuf-shim.so"
     echo "built udmabuf-shim.so"
 fi
+if [[ -e /dev/kgsl-3d0 ]] && changed "$lib/gpu-probe" "$lib/gpu-probe.c"; then
+    if gcc -O2 -o "$lib/gpu-probe.new" "$lib/gpu-probe.c" -lEGL -lGLESv2; then
+        mv "$lib/gpu-probe.new" "$lib/gpu-probe"
+        commit "$lib/gpu-probe"
+        echo "built gpu-probe"
+    fi
+fi
 if changed "$lib/kwin-hooks.so" "$lib/kwin-hooks.c"; then
     gcc -shared -fPIC -O2 -Wall -o "$lib/kwin-hooks.so" "$lib/kwin-hooks.c" -ldl
     commit "$lib/kwin-hooks.so"
     echo "built kwin-hooks.so"
+fi
+# Optional program (steam-setup.sh): keep its helper in step with the APK.
+if [[ -e $lib/extras/steam ]] && changed "$lib/steam-shim.so" "$lib/steam-shim.c"; then
+    gcc -shared -fPIC -O2 -Wall -o "$lib/steam-shim.so.new" "$lib/steam-shim.c" -ldl
+    mv "$lib/steam-shim.so.new" "$lib/steam-shim.so"
+    commit "$lib/steam-shim.so"
+    echo "built steam-shim.so"
+fi
+# Started directly by the client (steam-shim.c); files copied from the APK are not executable.
+chmod 755 "$lib/steam-run.sh"
+if [[ -e $lib/extras/steam ]] && changed "$lib/proton-shim.so" "$lib/proton-shim.c"; then
+    gcc -shared -fPIC -O2 -Wall -o "$lib/proton-shim.so.new" "$lib/proton-shim.c" -ldl
+    mv "$lib/proton-shim.so.new" "$lib/proton-shim.so"
+    commit "$lib/proton-shim.so"
+    echo "built proton-shim.so"
+fi
+if [[ -e $lib/extras/steam ]] && changed "$lib/steam-lsof" "$lib/steam-lsof.c"; then
+    gcc -O2 -Wall -o "$lib/steam-lsof.new" "$lib/steam-lsof.c"
+    mv "$lib/steam-lsof.new" "$lib/steam-lsof"
+    commit "$lib/steam-lsof"
+    echo "built steam-lsof"
 fi
 if changed "$lib/archdroid-upower" "$lib/archdroid-upower.c"; then
     # no pkg-config in the guest: glib's fixed include paths

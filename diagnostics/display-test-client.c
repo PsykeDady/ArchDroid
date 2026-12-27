@@ -1,7 +1,7 @@
 // Stand-in for the Android app on archdroid-display's socket (guest-side test).
 // Usage: display-test-client SOCKET W H SECONDS OUT.rgba
 // Sends "size W H", acknowledges every frame, and after SECONDS copies the last
-// frame file to OUT.rgba (raw RGBA, W*H*4). Prints frame count and rate.
+// frame file to OUT.rgba (raw RGBA, W*H*4). Prints frame count, rate and frames per second of run.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <poll.h>
@@ -40,7 +40,8 @@ int main(int argc, char **argv)
     double end = now() + atof(argv[4]), first = 0;
     char buf[4096], last[128] = "";
     size_t len = 0;
-    unsigned frames = 0, w = 0, h = 0;
+    unsigned frames = 0, w = 0, h = 0, per_second[120] = {0};
+    double start_time = now();
     while (now() < end) {
         struct pollfd p = {.fd = fd, .events = POLLIN};
         if (poll(&p, 1, 200) <= 0)
@@ -59,6 +60,7 @@ int main(int argc, char **argv)
                 if (!frames)
                     first = now();
                 frames++;
+                per_second[(int)(now() - start_time) % 120]++;
                 snprintf(last, sizeof(last), "%s", name);
                 dprintf(fd, "ack %u\n", seq);
             }
@@ -68,6 +70,10 @@ int main(int argc, char **argv)
         memmove(buf, start, len);
     }
     printf("frames=%u size=%ux%u fps=%.1f file=%s\n", frames, w, h, frames > 1 ? (frames - 1) / (now() - first) : 0.0, last);
+    printf("per second:");
+    for (int i = 0; i < 120 && i < atoi(argv[4]); i++)
+        printf(" %u", per_second[i]);
+    puts("");
     if (!*last)
         return 1;
     char path[512];

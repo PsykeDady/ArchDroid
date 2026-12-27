@@ -31,9 +31,20 @@ fail() { echo "ERROR: $1"; [[ -n ${2:-} ]] && tail -30 "$2"; exit "${3:-10}"; }
 # Assets are recopied on every start; only changed sources are rebuilt.
 bash "$lib/build-native.sh" >"$run/build.log" 2>&1 || fail "native helpers do not build" "$run/build.log" 13
 
+# KWin on the GPU when it proves able to (gpu-probe.c), otherwise on the processor.
+# `touch ~/.archdroid-no-gpu` forces the processor.
+gpu=0 ready=0 coherent=0
+if [[ -e $HOME/.archdroid-no-gpu ]]; then
+    echo "KWin GPU: turned off by ~/.archdroid-no-gpu"
+elif [[ -x $lib/gpu-probe ]] && GALLIUM_DRIVER=zink timeout 15 "$lib/gpu-probe" >"$run/gpu-probe.log" 2>&1 \
+    && grep -q '^renderer: zink.*Turnip' "$run/gpu-probe.log" && grep -q '^DMABUF_IMPORT_OK' "$run/gpu-probe.log"; then
+    gpu=1
+    grep -q '^COHERENT' "$run/gpu-probe.log" && coherent=1
+fi
+
 ARCHDROID_SCALE=$scale ARCHDROID_DISPLAY_SOCKET=$run/display.sock ARCHDROID_CONTROL_SOCKET=$run/control.sock \
     ARCHDROID_SCALE_FILE=$run/scale \
-    ARCHDROID_HOST_DISPLAY=archdroid-host \
+    ARCHDROID_HOST_DISPLAY=archdroid-host ARCHDROID_DMABUF_COHERENT=$coherent \
     "$lib/archdroid-display" >"$run/display.log" 2>&1 &
 pids+=($!)
 for ((n = 0; n < 50; n++)); do
@@ -47,12 +58,17 @@ echo "archdroid-display: ACTIVE (scale $scale)"
 # Browsers and other per-login settings, before KWin: programs it starts (global shortcuts)
 # need them too. Also for terminals through /etc/profile.d.
 cp "$lib/archdroid-env.sh" /etc/profile.d/archdroid.sh
+# Language (after archdroid-display, whose protocol needs "." decimals): generate the chosen
+# locale if missing; archdroid.sh below then keeps these values.
+eval "$(bash "$lib/archdroid-locale.sh" --generate 2>"$run/locale.log")"
+cat "$run/locale.log"
+echo "Language: LANG=$LANG LANGUAGE=${LANGUAGE:-}"
 . /etc/profile.d/archdroid.sh
 # kwin-hooks.so gives kwin's children ARCHDROID_CHILD_PRELOAD; Xwayland, found through PATH,
 # gets kwin's full preload back from this wrapper (it renders on the same fake udmabuf device).
 kwin_preload="$lib/udmabuf-shim.so:$lib/kwin-hooks.so:$lib/udev-nested.so"
 mkdir -p "$lib/kwin-bin"
-printf '#!/bin/sh\nLD_PRELOAD="$ARCHDROID_XWAYLAND_PRELOAD" exec /usr/bin/Xwayland "$@"\n' >"$lib/kwin-bin/Xwayland"
+printf '#!/bin/sh\nunset GALLIUM_DRIVER ARCHDROID_GPU_BUFFERS\nLD_PRELOAD="$ARCHDROID_XWAYLAND_PRELOAD" exec /usr/bin/Xwayland "$@"\n' >"$lib/kwin-bin/Xwayland"
 chmod 755 "$lib/kwin-bin/Xwayland"
 # Per-app exceptions to the session environment, found first through PATH (launchers, terminal).
 # Kamoso's viewfinder is qml6glsink: it needs Qt Quick on OpenGL, not the software renderer.
@@ -68,23 +84,49 @@ if [[ -e $HOME/.archdroid-gdb ]] && command -v gdb >/dev/null; then
 fi
 xwayland=()
 command -v Xwayland >/dev/null && xwayland=(--xwayland)
-WAYLAND_DISPLAY=archdroid-host ARCHDROID_CONTROL_SOCKET=$run/control.sock ARCHDROID_SCALE_FILE=$run/scale \
-    LD_PRELOAD="$kwin_preload" ARCHDROID_XWAYLAND_PRELOAD="$kwin_preload" \
-    ARCHDROID_CHILD_PRELOAD="$lib/udev-nested.so" PATH="$lib/kwin-bin:$PATH" \
-    "${debugger[@]}" kwin_wayland --wayland-display=archdroid-host --socket=wayland-0 --scale="$scale" \
-    --no-lockscreen "${xwayland[@]}" >"$run/kwin.log" 2>&1 &
-kwin_pid=$!
+start_kwin() {
+    local settings=()
+    ((gpu)) && settings=(GALLIUM_DRIVER=zink ARCHDROID_GPU_BUFFERS=1)
+    env "${settings[@]}" WAYLAND_DISPLAY=archdroid-host ARCHDROID_CONTROL_SOCKET=$run/control.sock ARCHDROID_SCALE_FILE=$run/scale \
+        LD_PRELOAD="$kwin_preload" ARCHDROID_XWAYLAND_PRELOAD="$kwin_preload" \
+        ARCHDROID_CHILD_PRELOAD="$lib/udev-nested.so" PATH="$lib/kwin-bin:$PATH" \
+        "${debugger[@]}" kwin_wayland --wayland-display=archdroid-host --socket=wayland-0 --scale="$scale" \
+        --no-lockscreen "${xwayland[@]}" >"$run/kwin.log" 2>&1 &
+    kwin_pid=$!
+    ready=0
+    for ((n = 0; n < $1; n++)); do
+        kill -0 "$kwin_pid" 2>/dev/null || return 1
+        if WAYLAND_DISPLAY=wayland-0 LD_PRELOAD=$lib/udev-nested.so timeout 3 wayland-info >/dev/null 2>&1; then
+            ready=1
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+if ((gpu)) && ! start_kwin 25; then
+    echo "WARNING: KWin did not start on the GPU, using the processor"
+    cp "$run/kwin.log" "$run/kwin-gpu-failed.log"
+    kill -9 "$kwin_pid" 2>/dev/null
+    wait "$kwin_pid" 2>/dev/null
+    rm -f "$run/wayland-0" "$run/wayland-0.lock"
+    gpu=0
+fi
+((ready)) || start_kwin 90 || kill -0 "$kwin_pid" 2>/dev/null || fail "kwin_wayland exited" "$run/kwin.log" 11
 pids+=($kwin_pid)
 export WAYLAND_DISPLAY=wayland-0 LD_PRELOAD=$lib/udev-nested.so
-ready=0
-for ((n = 0; n < 90; n++)); do
-    kill -0 "$kwin_pid" 2>/dev/null || fail "kwin_wayland exited" "$run/kwin.log" 11
-    if timeout 3 wayland-info >/dev/null 2>&1; then ready=1; break; fi
-    sleep 1
-done
 ((ready)) || fail "KWin Wayland socket not ready" "$run/kwin.log" 12
 grep -m1 -i "compositing" "$run/kwin.log" || true
-echo "KWin Wayland: ACTIVE"
+echo "KWin Wayland: ACTIVE ($( ((gpu)) && echo GPU || echo processor))"
+# KWin tells only its own children which X11 display it serves: programs started from the Plasma
+# menu need it too. Its lock files hold its process id.
+for lock in /tmp/.X*-lock; do
+    [[ -e $lock && $(tr -d ' \n' <"$lock") == "$kwin_pid" ]] || continue
+    display=${lock#/tmp/.X}
+    export DISPLAY=:${display%-lock}
+    echo "X11 programs: DISPLAY=$DISPLAY"
+    break
+done
 export QT_QPA_PLATFORM=wayland
 
 # Battery: private system bus + archdroid-upower (Solid -> Plasma battery applet), fed by
@@ -120,8 +162,14 @@ fi
 # Sound: PipeWire with two FIFOs served by the app (archdroid-audio.conf, AudioBridge.java):
 # "Android" speaker sink and "Microfono Android" source. pipewire-pulse serves Plasma's
 # volume applet and PulseAudio clients. Optional: the desktop starts without it.
+# PipeWire's real-time module, loaded in every program with sound (plasmashell too), cannot get
+# real-time priority on Android but leaves RLIMIT_RTTIME at 0. Everything started from the Plasma
+# menu inherits that, and the kernel may then SIGKILL it at any moment (games did). Keep it off.
 if command -v pipewire >/dev/null && command -v wireplumber >/dev/null; then
-    mkdir -p /etc/pipewire/pipewire.conf.d
+    for kind in pipewire pipewire-pulse client client-rt; do
+        mkdir -p "/etc/pipewire/$kind.conf.d"
+        echo 'context.properties = { module.rt = false }' >"/etc/pipewire/$kind.conf.d/40-archdroid-no-rt.conf"
+    done
     cp "$lib/archdroid-audio.conf" /etc/pipewire/pipewire.conf.d/50-archdroid.conf
     pipewire >"$run/pipewire.log" 2>&1 &
     pids+=($!)
@@ -149,9 +197,10 @@ if command -v pipewire >/dev/null && command -v wireplumber >/dev/null; then
     fi
 fi
 dbus-update-activation-environment PATH WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
-    QT_QPA_PLATFORM QT_QUICK_BACKEND LD_PRELOAD KDE_FULL_SESSION KDE_SESSION_VERSION \
+    ${DISPLAY:+DISPLAY} QT_QPA_PLATFORM QT_QUICK_BACKEND LD_PRELOAD KDE_FULL_SESSION KDE_SESSION_VERSION \
     MOZ_SHM_NO_SEALS MOZ_DISABLE_CONTENT_SANDBOX MOZ_DISABLE_GMP_SANDBOX MOZ_DISABLE_RDD_SANDBOX \
-    MOZ_DISABLE_SOCKET_PROCESS_SANDBOX MOZ_DISABLE_UTILITY_SANDBOX QTWEBENGINE_DISABLE_SANDBOX MESA_VK_WSI_DEBUG
+    MOZ_DISABLE_SOCKET_PROCESS_SANDBOX MOZ_DISABLE_UTILITY_SANDBOX QTWEBENGINE_DISABLE_SANDBOX ELECTRON_DISABLE_SANDBOX MESA_VK_WSI_DEBUG \
+    $(compgen -e | grep -E '^(LANG|LANGUAGE|LC_[A-Z]+)$')
 /usr/lib/kactivitymanagerd >"$run/activities.log" 2>&1 &
 pids+=($!)
 owned() {

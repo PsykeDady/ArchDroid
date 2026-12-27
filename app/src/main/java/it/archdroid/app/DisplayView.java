@@ -9,6 +9,7 @@ import android.net.LocalSocketAddress;
 import android.text.InputType;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
@@ -17,6 +18,7 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.ImageView;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
@@ -40,6 +42,8 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
         void firstFrame();
         /** The desktop scale changed in the guest (e.g. Plasma's display settings). */
         void scaleChanged(String scale);
+        /** Four-finger tap. */
+        void toggleTouchpad();
     }
 
     private final File socketFile;
@@ -51,12 +55,19 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
     private LocalSocket socket;
     private boolean shownFirst;
     private int mouseButtons;
+    /** The desktop's pointer, drawn above it while the touchpad moves it (added to the layout by the activity). */
+    final ImageView cursor;
+    private float pointerX = -1, pointerY = -1, hotX, hotY;
+    private boolean cursorHidden; // by the guest: games, typing
 
     DisplayView(Context context, File socketFile, Listener listener) {
         super(context);
         this.socketFile = socketFile;
         this.listener = listener;
         getHolder().addCallback(this);
+        cursor = new ImageView(context);
+        cursor.setVisibility(GONE);
+        cursor.setImageBitmap(arrow(getResources().getDisplayMetrics().density));
         setFocusable(true);
         setFocusableInTouchMode(true);
         setBackgroundColor(Color.TRANSPARENT);
@@ -156,6 +167,7 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
                 post(() -> listener.scaleChanged(f[1]));
                 continue;
             }
+            if (f[0].equals("cursor")) { readCursor(f); continue; }
             if (f.length != 5 || !f[0].equals("frame")) continue;
             int w = Integer.parseInt(f[2]), h = Integer.parseInt(f[3]);
             String name = f[4];
@@ -190,6 +202,75 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
         }
     }
 
+    // ---- pointer (touchpad) --------------------------------------------------
+
+    /** "cursor none" or "cursor W H HOTX HOTY FILE": premultiplied RGBA next to the socket. */
+    private void readCursor(String[] f) throws IOException {
+        if (f.length != 6) { post(() -> { cursorHidden = true; placeCursor(false); }); return; }
+        int w = Integer.parseInt(f[1]), h = Integer.parseInt(f[2]), x = Integer.parseInt(f[3]), y = Integer.parseInt(f[4]);
+        if (f[5].contains("/") || w < 1 || h < 1 || w > 1024 || h > 1024) return;
+        byte[] data = new byte[w * h * 4];
+        try (RandomAccessFile file = new RandomAccessFile(new File(socketFile.getParentFile(), f[5]), "r")) { file.readFully(data); }
+        Bitmap image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        image.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(data));
+        post(() -> {
+            cursorHidden = false;
+            hotX = x;
+            hotY = y;
+            cursor.setImageBitmap(image);
+            placeCursor(false);
+        });
+    }
+
+    /** Shown until the desktop sends its own pointer. */
+    private static Bitmap arrow(float density) {
+        Bitmap image = Bitmap.createBitmap((int) (16 * density), (int) (22 * density), Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(image);
+        canvas.scale(density, density);
+        android.graphics.Path path = new android.graphics.Path();
+        float[] points = {1, 1, 1, 17, 5, 13.5f, 8, 20, 11, 18.7f, 8, 12.5f, 13, 12.5f};
+        path.moveTo(points[0], points[1]);
+        for (int i = 2; i < points.length; i += 2) path.lineTo(points[i], points[i + 1]);
+        path.close();
+        android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(Color.BLACK);
+        canvas.drawPath(path, paint);
+        paint.setStyle(android.graphics.Paint.Style.STROKE);
+        paint.setColor(Color.WHITE);
+        canvas.drawPath(path, paint);
+        return image;
+    }
+
+    private boolean pointerShown;
+
+    private void placeCursor(boolean show) {
+        if (show) pointerShown = true;
+        cursor.setTranslationX(pointerX - hotX);
+        cursor.setTranslationY(pointerY - hotY);
+        cursor.setVisibility(pointerShown && !cursorHidden ? VISIBLE : GONE);
+    }
+
+    void hidePointer() { pointerShown = false; cursor.setVisibility(GONE); }
+
+    /** Moves the pointer by device pixels; the first call puts it in the middle of the desktop. */
+    void pointerBy(float dx, float dy) {
+        if (pointerX < 0) { pointerX = width / 2f; pointerY = height / 2f; }
+        pointerX = Math.max(0, Math.min(width - 1, pointerX + dx));
+        pointerY = Math.max(0, Math.min(height - 1, pointerY + dy));
+        send("ptr move " + num(pointerX) + " " + num(pointerY));
+        placeCursor(true);
+    }
+
+    void pointerButton(int code, boolean down) {
+        if (down) pointerBy(0, 0); // also after a touch elsewhere: click where the pointer is shown
+        send("ptr button " + code + (down ? " 1" : " 0"));
+    }
+
+    void pointerScroll(float dx, float dy) {
+        if (!pointerShown) pointerBy(0, 0);
+        send("ptr axis " + num(dx) + " " + num(dy));
+    }
+
     // ---- input -------------------------------------------------------------
 
     private static String num(float value) { return String.format(Locale.ROOT, "%.1f", value); }
@@ -197,18 +278,40 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(event);
         int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) { gesture = GESTURE_NONE; firstDown = event.getEventTime(); }
-        if (action == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() == 3) {
-            // three-finger tap: soft keyboard (the touches are withdrawn from Plasma)
-            if (gesture == GESTURE_NONE) send("touch cancel");
-            gesture = GESTURE_DONE;
-            toggleKeyboard();
+        if (action == MotionEvent.ACTION_DOWN) {
+            gesture = GESTURE_NONE;
+            firstDown = event.getEventTime();
+            hidePointer();
+            startX = event.getX();
+            startY = event.getY();
+            postDelayed(hold, HOLD_MS);
+        } else if (action != MotionEvent.ACTION_MOVE
+                || Math.hypot(event.getX() - startX, event.getY() - startY) > slop()) {
+            removeCallbacks(hold);
+        }
+        if (gesture == GESTURE_HOLD) return held(event, action);
+        if (action == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() >= 3) {
+            // three-finger tap: soft keyboard, four: touchpad (the touches are withdrawn from Plasma)
+            if (gesture == GESTURE_NONE) withdraw();
+            if (gesture != GESTURE_MANY) gestureStart = event.getEventTime();
+            gesture = GESTURE_MANY;
+            most = event.getPointerCount();
+            return true;
+        }
+        if (gesture == GESTURE_MANY) {
+            if (action == MotionEvent.ACTION_POINTER_UP) {
+                gesture = GESTURE_DONE;
+                if (event.getEventTime() - gestureStart < TAP_MAX_MS) {
+                    if (most == 3) toggleKeyboard();
+                    else if (most == 4) listener.toggleTouchpad();
+                }
+            } else if (action == MotionEvent.ACTION_CANCEL) gesture = GESTURE_NONE; // taken by a system gesture
             return true;
         }
         if (action == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() == 2 && gesture == GESTURE_NONE
-                && event.getEventTime() - firstDown < TWO_FINGER_WINDOW_MS) {
-            // Two fingers landing together: withdrawn from Plasma; tap = right click, drag = scroll.
-            send("touch cancel");
+                && (waiting || event.getEventTime() - firstDown < TWO_FINGER_WINDOW_MS)) {
+            // Two fingers landing together: not for Plasma; tap = right click, drag = scroll.
+            withdraw();
             gesture = GESTURE_TWO;
             gestureStart = event.getEventTime();
             gestureMoved = false;
@@ -218,10 +321,16 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
         }
         if (gesture != GESTURE_NONE) return twoFinger(event, action);
         int index = event.getActionIndex();
+        if (action == MotionEvent.ACTION_DOWN) { requestFocus(); waiting = true; return true; }
+        if (waiting) {
+            if (action == MotionEvent.ACTION_CANCEL) { waiting = false; return true; }
+            if (action == MotionEvent.ACTION_MOVE && Math.hypot(event.getX() - startX, event.getY() - startY) <= slop()) return true;
+            waiting = false;
+            send("touch down " + event.getPointerId(0) + " " + num(startX) + " " + num(startY));
+            send("touch frame");
+        }
         switch (action) {
-            case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
-                if (action == MotionEvent.ACTION_DOWN) requestFocus();
                 send("touch down " + event.getPointerId(index) + " " + num(event.getX(index)) + " " + num(event.getY(index)));
                 break;
             case MotionEvent.ACTION_MOVE:
@@ -242,8 +351,56 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
         return true;
     }
 
-    private static final int GESTURE_NONE = 0, GESTURE_TWO = 1, GESTURE_DONE = 2;
-    private static final long TWO_FINGER_WINDOW_MS = 250, TAP_MAX_MS = 500;
+    private static final int GESTURE_NONE = 0, GESTURE_TWO = 1, GESTURE_DONE = 2, GESTURE_HOLD = 3, GESTURE_MANY = 4;
+    private static final long TWO_FINGER_WINDOW_MS = 250, TAP_MAX_MS = 500, HOLD_MS = 450;
+    private int most;
+    private final Runnable hold = this::startHold;
+
+    /**
+     * The first finger is down but Plasma does not know yet: it is told when the finger moves or
+     * lifts. A touch sent and then cancelled leaves Qt programs ignoring the next mouse drag.
+     */
+    private boolean waiting;
+
+    private void withdraw() {
+        if (!waiting) send("touch cancel");
+        waiting = false;
+    }
+
+    private float slop() { return 10 * getResources().getDisplayMetrics().density; }
+
+    /**
+     * One finger held still: from here on it is a mouse, because programs scroll or ignore a finger
+     * but all of them select text with the left button. Drag = left button drag, lift = right click.
+     */
+    private void startHold() {
+        if (gesture != GESTURE_NONE || !waiting) return;
+        waiting = false;
+        gesture = GESTURE_HOLD;
+        gestureMoved = false;
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+    }
+
+    private boolean held(MotionEvent event, int action) {
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (!gestureMoved) {
+                if (Math.hypot(event.getX() - startX, event.getY() - startY) < slop() / 2) return true;
+                gestureMoved = true;
+                send("ptr move " + num(startX) + " " + num(startY));
+                send("ptr button 272 1");
+            }
+            send("ptr move " + num(event.getX()) + " " + num(event.getY()));
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            if (gestureMoved) send("ptr button 272 0");
+            else if (action == MotionEvent.ACTION_UP) {
+                send("ptr move " + num(startX) + " " + num(startY));
+                send("ptr button 273 1");
+                send("ptr button 273 0");
+            }
+            gesture = GESTURE_NONE;
+        }
+        return true;
+    }
     private int gesture = GESTURE_NONE;
     private long firstDown, gestureStart;
     private boolean gestureMoved;
@@ -281,6 +438,7 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     private boolean mouse(MotionEvent event) {
+        hidePointer(); // Android draws the pointer of a real mouse
         send("ptr move " + num(event.getX()) + " " + num(event.getY()));
         int buttons = event.getButtonState();
         int[][] map = {{MotionEvent.BUTTON_PRIMARY, 0x110}, {MotionEvent.BUTTON_SECONDARY, 0x111}, {MotionEvent.BUTTON_TERTIARY, 0x112}};
