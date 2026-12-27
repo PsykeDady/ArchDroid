@@ -92,6 +92,7 @@ final class ArchRuntime {
             Files.createSymbolicLink(link, target);
         }
         // Android hides these from apps; tools such as top/htop/free need them.
+        if (NetStat.needed()) NetStat.prepare(this);
         fake("loadavg", "0.12 0.07 0.02 2/165 765\n");
         fake("uptime", "124.08 932.80\n");
         fake("version", "Linux version 6.1.0-archdroid (proot@archdroid) #1 SMP PREEMPT\n");
@@ -135,6 +136,9 @@ final class ArchRuntime {
             "-b", new File(rootfs, "tmp") + ":/dev/shm"));
         for (String file : new String[] {"loadavg", "stat", "uptime", "version", "vmstat"})
             if (!new File("/proc/" + file).canRead()) { a.add("-b"); a.add(new File(fakeProc, file) + ":/proc/" + file); }
+        // Folders, not files: /proc/net is a link into each process, and interfaces come and go.
+        if (NetStat.needed())
+            a.addAll(Arrays.asList("-b", NetStat.proc(this) + ":/proc/net", "-b", NetStat.sys(this) + ":/sys/class/net"));
         // Android's kernel always says "localhost" and only root may change it: PRoot answers uname()
         // with the name in the guest's /etc/hostname (read at every start; the rest stays real).
         String host = hostName();

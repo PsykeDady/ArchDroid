@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <stdlib.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <sys/eventfd.h>
@@ -109,3 +110,13 @@ int NAME(int dirfd, const char *path, int flags, ...) { \
 }
 OPENAT_WRAPPER(openat)
 OPENAT_WRAPPER(openat64)
+
+/* The session draws Qt Quick on the CPU (QT_QUICK_BACKEND=software, session.sh). Spectacle's image
+ * view needs OpenGL: with the software renderer its preview stays white. Done here, in the library
+ * every session program loads, because Spectacle starts by absolute path (menu, Print key, D-Bus)
+ * and KWin grants it screenshots by that path: a wrapper would be skipped or refused. */
+__attribute__((constructor)) static void archdroid_qt_quick(void)
+{
+    if (!strcmp(program_invocation_short_name, "spectacle"))
+        unsetenv("QT_QUICK_BACKEND");
+}

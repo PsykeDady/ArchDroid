@@ -34,7 +34,7 @@ final class PadLayout {
     PadLayout(float w, float h, boolean meta, boolean lock, boolean number) {
         boolean any = meta || lock || number;
         List<Key[]> rows = new ArrayList<>();
-        if (meta) { rows.add(new Key[] {esc(), win(), tilde()}); rows.add(new Key[] {ctrl(), alt()}); }
+        if (meta) { rows.add(new Key[] {esc(), win(), tilde()}); rows.add(new Key[] {ctrl(), alt(), print()}); }
         if (lock) rows.add(locks());
         if (number) { rows.add(new Key[] {ins(), home(), pageUp()}); rows.add(new Key[] {del(), end(), pageDown()}); }
         if (any && w >= h) {
@@ -67,6 +67,7 @@ final class PadLayout {
     private static Key tilde() { return new Key("~", null, 41, TILDE); }
     private static Key ctrl() { return new Key("CTRL", null, 29, MODIFIER); }
     private static Key alt() { return new Key("ALT", null, 56, MODIFIER); }
+    private static Key print() { return key("STAMPA", 99); }
     private static Key ins() { return key("INS", 110); }
     private static Key del() { return key("DEL", 111); }
     private static Key home() { return key("HOME", 102); }

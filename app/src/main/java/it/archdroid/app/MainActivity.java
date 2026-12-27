@@ -126,6 +126,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         else if (wantTerminal) showTerminal();
         else if (wantPanel) showPanel();
         else if (service.desktop() == ArchService.Desktop.STARTING || service.desktop() == ArchService.Desktop.RUNNING) showDesktop();
+        else if (service.takeResume()) { service.startDesktop(); showDesktop(); }
         else showLogin();
     }
 
@@ -238,7 +239,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         keysTitle.setTextSize(16);
         keysTitle.setPadding(0, dp(12), 0, dp(4));
         box.addView(keysTitle);
-        String[][] groups = {{"touchpad_meta", "META KEYS: ESC, WIN, ~, CTRL, ALT"}, {"touchpad_lock", "LOCK: Caps, Num, Scroll"},
+        String[][] groups = {{"touchpad_meta", "META KEYS: ESC, WIN, ~, CTRL, ALT, STAMPA"}, {"touchpad_lock", "LOCK: Caps, Num, Scroll"},
             {"touchpad_number", "NUMBER KEYS: Ins, Canc, Home, Fine, Pag↑, Pag↓, tastierino"}};
         CheckBox[] keys = new CheckBox[groups.length];
         for (int i = 0; i < groups.length; i++) {
@@ -464,6 +465,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
                 {"Touchpad", "Touchpad sullo schermo accanto al desktop: attivazione, dimensione, tasti aggiuntivi"},
                 {"Audio e fotocamera", "Permessi Android per microfono e fotocamera nel desktop"},
                 {"Prestazioni e batteria", "Evita che il risparmio energetico del tablet rallenti Linux"},
+                {"Ripresa automatica", "Se Android chiude ArchDroid o riavvii il tablet, riapre i programmi che avevi"},
                 {"Programmi aggiuntivi", "Compatibilità x86 (box64) e Steam"},
                 {"Terminale", "Shell di Arch Linux, senza desktop"},
                 {"Manuale", "Domande frequenti: app che non si aprono, lingua, aggiornamenti"},
@@ -479,6 +481,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
                         case "Touchpad": chooseTouchpad(); break;
                         case "Audio e fotocamera": showMedia(); break;
                         case "Prestazioni e batteria": showPower(); break;
+                        case "Ripresa automatica": chooseResume(); break;
                         case "Programmi aggiuntivi": chooseExtras(); break;
                         case "Terminale": wantTerminal = true; render(); break;
                         case "Manuale": showManual(); break;
@@ -491,6 +494,24 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
             ready("panel");
         }
         desktopChanged();
+    }
+
+    private void chooseResume() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(12), dp(24), 0);
+        CheckBox on = new CheckBox(this);
+        on.setText("Riprendi da dove ero");
+        on.setTextSize(17);
+        on.setChecked(service.resumeEnabled());
+        box.addView(on);
+        section(box, "Che cosa fa", "Se il desktop viene interrotto (riavvio del tablet, app chiusa da Android), alla riapertura ArchDroid salta l'accesso, "
+            + "avvia Plasma e riapre i programmi con le finestre al loro posto.");
+        section(box, "Che cosa si perde", "Il lavoro non salvato e ciò che era in corso: comandi nel terminale, compilazioni, download, giochi. Salva spesso.");
+        section(box, "Quando non si attiva", "Se esci da Plasma o usi \"Arresta tutto ed esci\", la volta dopo si riparte dall'accesso.");
+        new AlertDialog.Builder(this).setTitle("Ripresa automatica").setView(box)
+            .setPositiveButton("Salva", (dialog, which) -> service.setResume(on.isChecked()))
+            .setNegativeButton("Annulla", null).show();
     }
 
     /** assets/manuale.md: "# " title, "## " question, ``` command block, `code` inline, else one paragraph per line. */

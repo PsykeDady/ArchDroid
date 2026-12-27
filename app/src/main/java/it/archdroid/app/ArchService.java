@@ -66,8 +66,7 @@ public final class ArchService extends Service {
             CpuStat cpu = new CpuStat(runtime.fakeProc);
             cpuTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "archdroid-cpu"));
             cpuTimer.scheduleWithFixedDelay(() -> {
-                TerminalSession shell = session;
-                if (desktop != Desktop.STARTING && desktop != Desktop.RUNNING && (shell == null || !shell.isRunning())) return;
+                if (!linuxRunning()) return;
                 try {
                     cpu.update();
                 } catch (java.io.IOException | RuntimeException e) {
@@ -76,14 +75,25 @@ public final class ArchService extends Service {
                 }
             }, 0, 1, java.util.concurrent.TimeUnit.SECONDS);
         }
+        network = new NetStat(this, runtime);
+        network.start();
     }
 
     private java.util.concurrent.ScheduledExecutorService cpuTimer; // CpuStat, every second while Linux runs
     private boolean cpuFailed;
 
+    /** The desktop or a terminal: someone may read the live files. Any thread. */
+    boolean linuxRunning() {
+        TerminalSession shell = session;
+        return desktop == Desktop.STARTING || desktop == Desktop.RUNNING || (shell != null && shell.isRunning());
+    }
+
+    private NetStat network;
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             if (state == State.INSTALLING) return START_NOT_STICKY; // never abandon a half-written rootfs silently
+            closed();
             stopDesktop();
             stopSession();
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -98,6 +108,7 @@ public final class ArchService extends Service {
         unregisterReceiver(batteryReceiver);
         main.removeCallbacks(batteryRefresh);
         if (cpuTimer != null) cpuTimer.shutdownNow();
+        network.stop();
         stopDesktop();
         stopSession();
         super.onDestroy();
@@ -289,11 +300,52 @@ public final class ArchService extends Service {
         }, "archdroid-" + component).start();
     }
 
+    // ---- resuming: reopen the programs that were open when Android closed everything ----
+    //
+    // "desktop_open" = user of a desktop that nobody closed on purpose; set when Plasma is up,
+    // removed by "Arresta tutto ed esci" and by a logout. "reopening" stays set until a reopened
+    // desktop has lasted a while: if it is still there at the next start, that start reopens nothing.
+
+    private static final long REOPENED_OK_MS = 60_000;
+    private boolean resumeTried;
+
+    private android.content.SharedPreferences preferences() { return getSharedPreferences("archdroid", MODE_PRIVATE); }
+
+    boolean resumeEnabled() { return preferences().getBoolean("resume", true); }
+
+    void setResume(boolean on) { preferences().edit().putBoolean("resume", on).apply(); }
+
+    /** Desktop interrupted and not yet resumed: start it without asking. True once per app process. */
+    boolean takeResume() {
+        if (resumeTried || desktop != Desktop.STOPPED || !interrupted()) return false;
+        resumeTried = true;
+        return true;
+    }
+
+    private boolean interrupted() {
+        String user = user();
+        return resumeEnabled() && user != null && user.equals(preferences().getString("desktop_open", null));
+    }
+
+    /** The user closed the desktop: the next start is a fresh one. */
+    private void closed() { preferences().edit().remove("desktop_open").remove("reopening").commit(); }
+
+    /** Whether this start reopens the programs; commit(): a crash right after must find it written. */
+    private boolean reopen() {
+        if (!interrupted()) return false;
+        boolean failed = preferences().getBoolean("reopening", false);
+        if (failed) Logs.write(this, "android", "the last attempt to reopen programs did not end well: starting without them");
+        preferences().edit().putBoolean("reopening", !failed).commit();
+        return !failed;
+    }
+
     synchronized void startDesktop() {
         if (desktop == Desktop.STARTING || desktop == Desktop.RUNNING) return;
+        resumeTried = true;
         final int run = ++generation;
+        final boolean reopen = reopen();
         DisplayView.resetLocks();
-        desktopState(Desktop.STARTING, "avvio di KWin e Plasma (fino a 2 minuti)");
+        desktopState(Desktop.STARTING, reopen ? "ripresa: poi si riaprono i programmi che avevi (fino a 2 minuti)" : "avvio di KWin e Plasma (fino a 2 minuti)");
         new Thread(() -> {
             try {
                 runtime.prepareHost();
@@ -301,7 +353,7 @@ public final class ArchService extends Service {
                 java.io.File ready = new java.io.File(runtime.rootfs, "tmp/archdroid-run/ready");
                 ready.delete();
                 displaySocket().delete();
-                Process session = runtime.startAs(user(), "/usr/bin/env", "ARCHDROID_SCALE=" + scale(), "/usr/bin/dbus-run-session", "--", "/bin/bash", "/usr/local/lib/archdroid/session.sh");
+                Process session = runtime.startAs(user(), "/usr/bin/env", "ARCHDROID_SCALE=" + scale(), "ARCHDROID_RESTORE=" + (reopen ? 1 : 0), "/usr/bin/dbus-run-session", "--", "/bin/bash", "/usr/local/lib/archdroid/session.sh");
                 synchronized (this) { plasma = session; }
                 pump(session, "plasma");
                 for (int n = 0; n < 360 && !ready.exists(); n++) {
@@ -310,12 +362,14 @@ public final class ArchService extends Service {
                 }
                 if (!ready.exists()) throw new java.io.IOException("Plasma non è diventato pronto in 3 minuti, vedi plasma.log");
                 desktopState(Desktop.RUNNING, "Plasma attivo");
+                preferences().edit().putString("desktop_open", user()).commit();
+                main.postDelayed(() -> { if (run == generation) preferences().edit().remove("reopening").apply(); }, REOPENED_OK_MS);
                 audio.start();
                 cameraFront.start();
                 cameraBack.start();
                 if (microphone() || cameraPermitted()) main.post(this::foregroundTypes);
                 int code = session.waitFor();
-                if (run == generation) { stopProcesses(); desktopState(code == 0 ? Desktop.STOPPED : Desktop.FAILED, "sessione terminata, exit " + code); }
+                if (run == generation) { stopProcesses(); if (code == 0) closed(); desktopState(code == 0 ? Desktop.STOPPED : Desktop.FAILED, "sessione terminata, exit " + code); }
             } catch (Throwable problem) {
                 if (run == generation) { stopProcesses(); desktopState(Desktop.FAILED, String.valueOf(problem.getMessage())); }
             }

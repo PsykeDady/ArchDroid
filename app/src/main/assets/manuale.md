@@ -99,9 +99,17 @@ Tieni premuto un dito finché il tablet vibra, poi trascina senza alzarlo: è co
 Tocco con quattro dita sul desktop per aprirlo o chiuderlo, senza riavviare nulla; si chiude anche con la × in alto. Sta a destra in orizzontale e in basso in verticale. La dimensione si cambia in Pannello di controllo, Touchpad.
 Un dito muove il puntatore, un tocco fa clic, due dita fanno clic destro o scorrono. Per trascinare: tocca e poi trascina subito, oppure tieni premuto il pulsante "sinistro" con un altro dito.
 
-## Posso avere ESC, CTRL o il tastierino numerico sul touchpad?
+## Posso avere ESC, CTRL, STAMPA o il tastierino numerico sul touchpad?
 
-Sì: Pannello di controllo, Touchpad, tasti aggiuntivi. Un tocco su CTRL o ALT vale per il tasto o clic successivo, un secondo tocco li blocca, un terzo li libera. Se il tastierino sposta il cursore invece di scrivere cifre, accendi Num Lock. Se i tasti sono troppo piccoli, aumenta la dimensione del touchpad.
+Sì: Pannello di controllo, Touchpad, tasti aggiuntivi. STAMPA apre Spectacle per catturare lo schermo. Un tocco su CTRL o ALT vale per il tasto o clic successivo, un secondo tocco li blocca, un terzo li libera. Se il tastierino sposta il cursore invece di scrivere cifre, accendi Num Lock. Se i tasti sono troppo piccoli, aumenta la dimensione del touchpad.
+
+## Se riavvio il tablet ritrovo i programmi aperti?
+
+Sì: riapri ArchDroid e il desktop riparte da solo, con i programmi e le finestre di prima. Il lavoro non salvato si perde, e così comandi, compilazioni e download in corso. Se esci da Plasma o arresti tutto, invece, riparti dall'accesso. Si spegne in Pannello di controllo, Ripresa automatica.
+
+## Perché da Plasma non posso cambiare rete Wi-Fi?
+
+La rete la gestisce Android: Plasma ne mostra solo lo stato e il traffico, che è quello di tutto il tablet. Per cambiare rete usa le impostazioni di Android.
 
 ## Il desktop è lento
 

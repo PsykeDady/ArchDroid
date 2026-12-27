@@ -13,6 +13,8 @@ set -uo pipefail
 # Runs as the user chosen in the app (setpriv inside PRoot) or as root.
 scale=${ARCHDROID_SCALE:-2}
 [[ $scale =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v s="$scale" 'BEGIN {exit !(s >= 1 && s <= 3)}' || scale=2
+restore=${ARCHDROID_RESTORE:-0}
+unset ARCHDROID_RESTORE
 export XDG_RUNTIME_DIR=/tmp/archdroid-run
 export LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_TO_CONSOLE=1
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6
@@ -28,7 +30,11 @@ run=$XDG_RUNTIME_DIR
 # cursors) as defaults in ~/.config/kdedefaults and expects startplasma, unused here, to put that
 # folder in the configuration path. Without it an applied theme is mostly ignored. Before KWin.
 mkdir -p "$HOME/.config/kdedefaults"
-export XDG_CONFIG_DIRS="$HOME/.config/kdedefaults:${XDG_CONFIG_DIRS:-/etc/xdg}"
+# ArchDroid's own defaults, under the user's settings: Dolphin shows the full path in its title,
+# which is how archdroid-session knows the open folder.
+mkdir -p "$lib/xdg"
+printf '[General]\nShowFullPathInTitlebar=true\n' >"$lib/xdg/dolphinrc"
+export XDG_CONFIG_DIRS="$HOME/.config/kdedefaults:$lib/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}"
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 fail() { echo "ERROR: $1"; [[ -n ${2:-} ]] && tail -30 "$2"; exit "${3:-10}"; }
@@ -134,8 +140,8 @@ for lock in /tmp/.X*-lock; do
 done
 export QT_QPA_PLATFORM=wayland
 
-# Battery: private system bus + archdroid-upower (Solid -> Plasma battery applet), fed by
-# the app's /tmp/archdroid-battery. Optional: the desktop starts without it.
+# Battery and network: private system bus + archdroid-upower (Solid -> Plasma battery applet), fed by
+# the app's /tmp/archdroid-battery, and archdroid-network. Optional: the desktop starts without it.
 mkdir -p /run/dbus
 rm -f /run/dbus/system_bus_socket
 dbus-daemon --config-file="$lib/archdroid-system-bus.conf" --nofork --nopidfile >"$run/system-bus.log" 2>&1 &
@@ -144,8 +150,13 @@ for ((n = 0; n < 25; n++)); do [[ -S /run/dbus/system_bus_socket ]] && break; sl
 if [[ -S /run/dbus/system_bus_socket ]]; then
     ARCHDROID_BATTERY_FILE=/tmp/archdroid-battery "$lib/archdroid-upower" >"$run/upower.log" 2>&1 &
     pids+=($!)
+    # Network state and traffic of Android for Plasma, instead of NetworkManager (NetStat.java).
+    if [[ -x $lib/archdroid-network ]]; then
+        ARCHDROID_NETWORK_FILE=/tmp/archdroid-network "$lib/archdroid-network" >"$run/network.log" 2>&1 &
+        pids+=($!)
+    fi
 else
-    echo "WARNING: system bus not started, no battery in Plasma"; tail -5 "$run/system-bus.log"
+    echo "WARNING: system bus not started, no battery and network in Plasma"; tail -5 "$run/system-bus.log"
 fi
 # PowerDevil: Plasma's battery applet appears only once org.kde.Solid.PowerManagement is on
 # the session bus. Android owns screen sleep and there is no logind, so its idle and
@@ -220,8 +231,17 @@ for ((n = 0; n < 150; n++)); do owned org.kde.plasmashell && break; sleep 1; don
 if owned org.kde.plasmashell; then
     echo "plasmashell: ACTIVE"
     date +%s >"$run/ready"
+    # Remembers the open programs; with ARCHDROID_RESTORE=1 (from the app) reopens the last ones.
+    if [[ -x $lib/archdroid-session ]]; then
+        ARCHDROID_RESTORE=$restore "$lib/archdroid-session" "$lib/archdroid-session.js" >"$run/session.log" 2>&1 &
+        pids+=($!)
+    fi
 else
     echo "ERROR: plasmashell not registered"; tail -30 "$run/plasmashell.log"
 fi
 wait "$kwin_pid"
-echo "kwin_wayland exited with $?"
+code=$?
+echo "kwin_wayland exited with $code"
+# Killed (by Android, out of memory) or crashed: tell the app it was not a logout.
+case $code in 134 | 135 | 137 | 139) exit "$code" ;; esac
+exit 0

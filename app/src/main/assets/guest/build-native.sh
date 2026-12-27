@@ -7,6 +7,8 @@
 #   udev-nested.so     udev monitor fallback for PRoot
 #   kwin-hooks.so      glFinish before commits, Plasma display-settings scale -> host
 #   archdroid-upower   org.freedesktop.UPower on the private system bus (Android battery)
+#   archdroid-network  org.freedesktop.NetworkManager on the same bus (Android network)
+#   archdroid-session  remembers and reopens the open programs
 #   archdroid-camera   PipeWire "Fotocamera Android" node fed by the app (CameraBridge.java)
 set -euo pipefail
 lib=/usr/local/lib/archdroid
@@ -69,14 +71,15 @@ if [[ -e $lib/extras/steam ]] && changed "$lib/steam-lsof" "$lib/steam-lsof.c"; 
     commit "$lib/steam-lsof"
     echo "built steam-lsof"
 fi
-if changed "$lib/archdroid-upower" "$lib/archdroid-upower.c"; then
+for name in archdroid-upower archdroid-network archdroid-session; do
+    changed "$lib/$name" "$lib/$name.c" || continue
     # no pkg-config in the guest: glib's fixed include paths
     gcc -O2 -Wall -Wno-unused-parameter -I/usr/include/glib-2.0 -I/usr/lib/glib-2.0/include \
-        -o "$lib/archdroid-upower.new" "$lib/archdroid-upower.c" -lgio-2.0 -lgobject-2.0 -lglib-2.0 -lm
-    mv "$lib/archdroid-upower.new" "$lib/archdroid-upower"
-    commit "$lib/archdroid-upower"
-    echo "built archdroid-upower"
-fi
+        -o "$lib/$name.new" "$lib/$name.c" -lgio-2.0 -lgobject-2.0 -lglib-2.0 -lm
+    mv "$lib/$name.new" "$lib/$name"
+    commit "$lib/$name"
+    echo "built $name"
+done
 if [[ -d /usr/include/pipewire-0.3 ]] && changed "$lib/archdroid-camera" "$lib/archdroid-camera.c"; then
     gcc -O2 -Wall -I/usr/include/pipewire-0.3 -I/usr/include/spa-0.2 -D_REENTRANT \
         -o "$lib/archdroid-camera.new" "$lib/archdroid-camera.c" -lpipewire-0.3 -lpthread
