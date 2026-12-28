@@ -1167,7 +1167,7 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
     private View gestureHelp() {
         String[][] rows = {
             {"1 dito", "tocco = clic · trascina = scorri/sposta · tieni premuto e trascina = seleziona · tieni premuto e alza = menu"},
-            {"2 dita", "tocco = clic destro · trascina = scorri"},
+            {"2 dita", "tocco = clic destro · trascina = scorri · allarga o stringi = zoom"},
             {"3 dita", "tocco = mostra/nascondi la tastiera"},
             {"4 dita", "tocco = mostra/nascondi il touchpad"},
             {"Indietro", "dal desktop apre il Pannello di controllo"},

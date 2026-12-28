@@ -307,6 +307,7 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
         if (action == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() >= 3) {
             // three-finger tap: soft keyboard, four: touchpad (the touches are withdrawn from Plasma)
             if (gesture == GESTURE_NONE) withdraw();
+            endPinch(false);
             if (gesture != GESTURE_MANY) gestureStart = event.getEventTime();
             gesture = GESTURE_MANY;
             most = event.getPointerCount();
@@ -331,6 +332,7 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
             gestureMoved = false;
             startX = lastX = (event.getX(0) + event.getX(1)) / 2;
             startY = lastY = (event.getY(0) + event.getY(1)) / 2;
+            span = span(event);
             return true;
         }
         if (gesture != GESTURE_NONE) return twoFinger(event, action);
@@ -419,19 +421,43 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
     private long firstDown, gestureStart;
     private boolean gestureMoved;
     private float startX, startY, lastX, lastY;
+    private boolean pinching;
+    private float span; // distance of the two fingers when the gesture (then the zoom) began
 
-    /** Touches withdrawn from Plasma: two-finger tap → right click, two-finger drag → scroll wheel. */
+    private static float span(MotionEvent event) {
+        return (float) Math.hypot(event.getX(1) - event.getX(0), event.getY(1) - event.getY(0));
+    }
+
+    private void endPinch(boolean cancelled) {
+        if (pinching) pinchEnd(cancelled);
+        pinching = false;
+    }
+
+    /** Touches withdrawn from Plasma: two-finger tap → right click, drag → scroll wheel, pinch → zoom. */
     private boolean twoFinger(MotionEvent event, int action) {
-        if (action == MotionEvent.ACTION_CANCEL) { gesture = GESTURE_NONE; return true; }
+        if (action == MotionEvent.ACTION_CANCEL) { endPinch(true); gesture = GESTURE_NONE; return true; }
         if (gesture == GESTURE_TWO && action == MotionEvent.ACTION_MOVE && event.getPointerCount() >= 2) {
             float x = (event.getX(0) + event.getX(1)) / 2, y = (event.getY(0) + event.getY(1)) / 2;
-            float slop = 16 * getResources().getDisplayMetrics().density;
-            if (!gestureMoved && Math.hypot(x - startX, y - startY) > slop) {
-                gestureMoved = true;
-                lastX = x; lastY = y;
-                send("ptr move " + num(startX) + " " + num(startY));
+            float density = getResources().getDisplayMetrics().density;
+            if (!gestureMoved) {
+                // Decided once, like on the touchpad (TouchpadView.decide).
+                double apart = Math.abs(span(event) - span) / 2, along = Math.hypot(x - startX, y - startY);
+                pinching = apart > 10 * density && apart >= 0.8 * along;
+                if (pinching || along > 16 * density) {
+                    gestureMoved = true;
+                    lastX = x; lastY = y;
+                    send("ptr move " + num(startX) + " " + num(startY));
+                    if (pinching) {
+                        span = span(event); // zoom from here, without a jump
+                        send("ptr pinch begin");
+                    }
+                }
             }
-            if (gestureMoved) {
+            if (pinching) {
+                float soft = 24 * density;
+                pinch((span(event) + soft) / (span + soft), x - lastX, y - lastY);
+                lastX = x; lastY = y;
+            } else if (gestureMoved) {
                 // Content follows the fingers (natural scrolling).
                 send("ptr axis " + num(lastX - x) + " " + num(lastY - y));
                 lastX = x; lastY = y;
@@ -444,6 +470,7 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
             send("ptr button 273 0");
             gesture = GESTURE_DONE;
         } else if (action == MotionEvent.ACTION_POINTER_UP && gesture == GESTURE_TWO) {
+            endPinch(false);
             gesture = GESTURE_DONE;
         } else if (action == MotionEvent.ACTION_UP) {
             gesture = GESTURE_NONE;

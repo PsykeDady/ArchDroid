@@ -88,7 +88,7 @@ Pannello di controllo, Scala desktop.
 
 ## Come faccio clic destro e scorro con le dita?
 
-Tocco con due dita: clic destro. Trascinamento con due dita: scorrimento.
+Tocco con due dita: clic destro. Trascinamento con due dita: scorrimento. Dita che si allontanano o si avvicinano: zoom, nei programmi che lo prevedono.
 
 ## Come seleziono il testo con le dita?
 
