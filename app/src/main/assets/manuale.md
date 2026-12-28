@@ -101,7 +101,7 @@ Un dito muove il puntatore, un tocco fa clic, due dita fanno clic destro o scorr
 
 ## Posso avere ESC, CTRL, STAMPA o il tastierino numerico sul touchpad?
 
-Sì: Pannello di controllo, Touchpad, tasti aggiuntivi. STAMPA apre Spectacle per catturare lo schermo. Un tocco su CTRL o ALT vale per il tasto o clic successivo, un secondo tocco li blocca, un terzo li libera. Se il tastierino sposta il cursore invece di scrivere cifre, accendi Num Lock. Se i tasti sono troppo piccoli, aumenta la dimensione del touchpad.
+Sì: Pannello di controllo, Touchpad, tasti aggiuntivi. STAMPA apre Spectacle per catturare lo schermo. Un tocco su CTRL o ALT vale per il tasto o clic successivo, un secondo tocco li blocca, un terzo li libera. Se il tastierino sposta il cursore invece di scrivere cifre, accendi Num Lock. La funzione attiva di ogni tasto è quella luminosa. Se i tasti sono troppo piccoli, aumenta la dimensione del touchpad.
 
 ## Se riavvio il tablet ritrovo i programmi aperti?
 

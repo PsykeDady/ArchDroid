@@ -145,6 +145,8 @@ Reported: some keys dead (Backspace) on HONOR Smart Keyboard (BT, US layout, sca
 - App: prefs `resume` (default on, panel "Ripresa automatica"), `desktop_open` (user; removed by ACTION_STOP and exit 0), `reopening` (crash guard, cleared 60 s after RUNNING). `ArchService.takeResume()` skips login. `session.sh` exits with KWin's code only for 134/135/137/139.
 - `desktop-setup.sh`: + `plasma-nm spectacle`; `DESKTOP_SETUP` deliberately still 7 (operator already has plasma-nm; no forced upgrade).
 - Spectacle preview white = `QT_QUICK_BACKEND=software` (its image view needs GL; reproduced on PC, GL fixes it). `udev-nested.c` constructor unsets it for `spectacle` only (absolute-path/D-Bus starts and KWin's screenshot permission by exe rule out a PATH wrapper). Hot-patched in the running guest 2026-12-27; in the APK built after, NOT INSTALLED yet; preview CONFIRMED on tablet by operator.
+- `TouchpadView.onDraw`: keypad keys highlight digit or navigation meaning by `DisplayView.locked(NUM_LOCK)`. Built, not installed.
+- FUTURE (operator idea 2026-12-27, explicitly not now): offer the operator's own project ARMistizio (tablet `~/Sviluppo/ARMistizio`) in the app's optional programs, next to box64 (`ArchRuntime.EXTRAS` + `guest/ID-setup.sh`). Not examined yet; must install from an official/public source.
 - session.sh does not run XDG autostart entries (known gap); tray-only programs are not reopened.
 
 ### CPU usage, themes, touchpad keys, power (2026-12-27; installed, VERIFIED on tablet unless noted)

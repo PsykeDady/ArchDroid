@@ -22,6 +22,7 @@ final class TouchpadView extends View {
     private static final long STICKY_TAP_MS = 500;
     private final float density;
     private boolean meta, lock, number;
+    private static final int DARK = 0xff5c6670; // the meaning a keypad key does not have now
     private PadLayout layout;
     private float layoutWidth, layoutHeight;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -80,12 +81,17 @@ final class TouchpadView extends View {
             boolean next = key.kind == PadLayout.MODIFIER && Boolean.FALSE.equals(sticky);
             paint.setColor(on ? 0xff1793d1 : next ? 0xff2b5f86 : 0xff262c33);
             canvas.drawRoundRect(key.left + 1.5f, key.top + 1.5f, key.right - 1.5f, key.bottom - 1.5f, 5, 5, paint);
-            paint.setColor(0xffe0e4e8);
-            boolean two = key.small != null && !key.small.isEmpty() && key.height() >= 34;
+            boolean second = key.small != null && !key.small.isEmpty(), two = second && key.height() >= 34;
+            // Numeric keypad: what the key does now (Num Lock) is bright, the other meaning dark.
+            boolean digit = key.small != null && key.kind == PadLayout.NORMAL, moves = digit && !DisplayView.locked(DisplayView.NUM_LOCK);
             float middle = (key.top + key.bottom) / 2;
-            text(canvas, key.label, key, two ? middle + 1 : middle + 5, 15);
-            paint.setColor(0xff9aa4ae);
+            paint.setFakeBoldText(digit && !moves);
+            paint.setColor(moves && (two || !second) ? DARK : 0xffe0e4e8);
+            text(canvas, moves && second && !two ? key.small : key.label, key, two ? middle + 1 : middle + 5, 15);
+            paint.setFakeBoldText(moves);
+            paint.setColor(moves ? 0xffe0e4e8 : digit ? DARK : 0xff9aa4ae);
             if (two) text(canvas, key.small, key, middle + 14, 10);
+            paint.setFakeBoldText(false);
         }
         for (int i = 0; i < 2; i++) {
             PadLayout.Box box = i == 0 ? l.leftButton : l.rightButton;
