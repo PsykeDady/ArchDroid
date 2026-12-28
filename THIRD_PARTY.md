@@ -18,7 +18,8 @@ talloc, libandroid-shmem e il loader di PRoot sono i pacchetti ufficiali di Term
 ## Scaricati sul dispositivo, non distribuiti con ArchDroid
 
 - Arch Linux ARM e i suoi pacchetti, KDE Plasma compreso.
-- Mesa (MIT) e box64 (MIT), compilati sul tablet dai sorgenti ufficiali. A Mesa applichiamo una piccola correzione, contenuta in `gpu-setup.sh`.
+- Mesa (MIT), compilata sul tablet dai sorgenti ufficiali. Le applichiamo una piccola correzione, contenuta in `gpu-setup.sh`.
+- [box64](https://github.com/ptitSeb/box64) di ptitSeb (MIT), compilato sul tablet dalla nostra versione derivata [box64_ARMistizio](https://github.com/PsykeDady/box64_ARMistizio), che aggiunge alcune chiamate di sistema mancanti.
 - Steam: software proprietario di Valve, scaricato dai server di Valve solo se l'utente lo sceglie e soggetto alle sue condizioni. ArchDroid non è affiliato a Valve.
 
 ## Patch

@@ -575,9 +575,9 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         for (String[] extra : ArchRuntime.EXTRAS) {
-            boolean installed = service.runtime().extraInstalled(extra[0]);
+            boolean outdated = service.runtime().extraOutdated(extra[0]), installed = service.runtime().extraInstalled(extra[0]) && !outdated;
             CheckBox box = new CheckBox(this);
-            box.setText(extra[1] + (installed ? " · installato" : ""));
+            box.setText(extra[1] + (installed ? " · installato" : outdated ? " · aggiornamento disponibile" : ""));
             box.setTextSize(16);
             box.setChecked(installed);
             box.setEnabled(!installed);
@@ -605,8 +605,8 @@ public final class MainActivity extends Activity implements ArchService.Ui, Term
         form.setPadding(dp(20), dp(8), dp(20), 0);
         boolean busy = service.desktop() == ArchService.Desktop.RUNNING || service.desktop() == ArchService.Desktop.STARTING;
         TextView note = new TextView(this);
-        note.setText(busy ? "Prima esci da Plasma: l'installazione aggiorna anche i pacchetti di Arch."
-            : "Serve la connessione. Vengono aggiornati anche i pacchetti di Arch; utenti e file restano.");
+        note.setText(busy ? "Prima esci da Plasma: l'installazione può aggiornare anche i pacchetti di Arch."
+            : "Serve la connessione. Possono essere aggiornati anche i pacchetti di Arch; utenti e file restano.");
         form.addView(note);
         AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Programmi aggiuntivi").setView(form).setNegativeButton("Chiudi", null);
         if (!busy && !boxes.isEmpty()) dialog.setPositiveButton("Installa", (shown, which) -> {

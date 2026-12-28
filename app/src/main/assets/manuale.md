@@ -97,7 +97,7 @@ Tieni premuto un dito finché il tablet vibra, poi trascina senza alzarlo: è co
 ## Come uso il touchpad sullo schermo?
 
 Tocco con quattro dita sul desktop per aprirlo o chiuderlo, senza riavviare nulla; si chiude anche con la × in alto. Sta a destra in orizzontale e in basso in verticale. La dimensione si cambia in Pannello di controllo, Touchpad.
-Un dito muove il puntatore, un tocco fa clic, due dita fanno clic destro o scorrono. Per trascinare: tocca e poi trascina subito, oppure tieni premuto il pulsante "sinistro" con un altro dito.
+Un dito muove il puntatore, un tocco fa clic, due dita fanno clic destro o scorrono; allontanandole o avvicinandole si ingrandisce o rimpicciolisce, nei programmi che lo prevedono (negli altri: CTRL e scorrimento). Per trascinare: tocca e poi trascina subito, oppure tieni premuto il pulsante "sinistro" con un altro dito.
 
 ## Posso avere ESC, CTRL, STAMPA o il tastierino numerico sul touchpad?
 

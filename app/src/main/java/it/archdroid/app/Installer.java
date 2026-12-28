@@ -63,7 +63,7 @@ final class Installer {
         List<String> failed = new ArrayList<>();
         for (String[] extra : ArchRuntime.EXTRAS) {
             String id = extra[0];
-            if (!extras.contains(id) || runtime.extraInstalled(id)) continue;
+            if (!extras.contains(id) || runtime.extraInstalled(id) && !runtime.extraOutdated(id)) continue;
             listener.progress("Installazione di " + extra[1], -1, -1);
             log("Installazione di " + extra[1] + "...");
             int result;
@@ -74,7 +74,7 @@ final class Installer {
                 log(problem.toString());
                 result = -1;
             }
-            if (result == 0 && runtime.extraInstalled(id)) log(extra[1] + ": installato");
+            if (result == 0 && runtime.extraInstalled(id) && !runtime.extraOutdated(id)) log(extra[1] + ": installato");
             else {
                 log("ERRORE: " + extra[1] + " non installato, exit " + result);
                 failed.add(id);

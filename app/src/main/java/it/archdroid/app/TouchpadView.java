@@ -34,6 +34,10 @@ final class TouchpadView extends View {
     private int fingers, mostFingers;
     private long downTime, lastTime;
     private float lastX, lastY, travelX, travelY;
+    /** What two fingers are doing: decided once, kept until one of them lifts. */
+    private static final int UNDECIDED = 0, SCROLL = 1, PINCH = 2, PINCHED = 3;
+    private int two = UNDECIDED;
+    private float span, pairX, pairY; // distance and middle of the two fingers when the gesture began
 
     TouchpadView(Context context, DisplayView desktop, Runnable close) {
         super(context);
@@ -198,7 +202,10 @@ final class TouchpadView extends View {
                     if (tapHeld) { removeCallbacks(releaseTap); tapHeld = false; tapDrag = true; }
                 }
                 mostFingers = Math.max(mostFingers, fingers);
+                endPinch(false);
                 anchor(event, -1);
+                two = UNDECIDED;
+                if (fingers == 2) { span = span(event); pairX = lastX; pairY = lastY; }
                 break;
             }
             case MotionEvent.ACTION_MOVE:
@@ -214,8 +221,12 @@ final class TouchpadView extends View {
                     desktopButton(side == 0 ? LEFT : RIGHT, false);
                     invalidate();
                 } else if (fingers > 0) {
+                    endPinch(false);
                     if (--fingers == 0) lifted(event.getEventTime());
-                    else anchor(event, index);
+                    else {
+                        anchor(event, index);
+                        if (fingers == 2) two = SCROLL; // a third finger lifted: no new gesture to guess
+                    }
                 }
                 break;
             }
@@ -243,11 +254,49 @@ final class TouchpadView extends View {
         lastTime = event.getEventTime();
     }
 
+    private float span(MotionEvent event) {
+        int first = -1;
+        for (int i = 0; i < event.getPointerCount(); i++) {
+            if (buttonOf(event.getPointerId(i)) >= 0 || keyOf(event.getPointerId(i)) != null) continue;
+            if (first < 0) first = i;
+            else return (float) Math.hypot(event.getX(i) - event.getX(first), event.getY(i) - event.getY(first));
+        }
+        return 0;
+    }
+
+    /** The finger left on the pad after a pinch must not drag the pointer away. */
+    private void endPinch(boolean cancelled) {
+        if (two != PINCH) return;
+        two = PINCHED;
+        desktop.pinchEnd(cancelled);
+    }
+
+    /** Scroll or zoom? One still finger and one moving is a pinch too: half its way is also the middle's way. */
+    private void decide(MotionEvent event) {
+        double apart = Math.abs(span(event) - span) / 2, along = Math.hypot(lastX - pairX, lastY - pairY);
+        if (Math.max(apart, along) < 6 * density) return;
+        moved = true;
+        if (tapDrag || apart < 0.8 * along) { two = SCROLL; return; }
+        two = PINCH;
+        span = span(event); // zoom from here, without a jump
+        desktop.pinchBegin();
+    }
+
     private void move(MotionEvent event) {
         float fromX = lastX, fromY = lastY;
         long from = lastTime;
         anchor(event, -1);
         float dx = lastX - fromX, dy = lastY - fromY;
+        if (fingers == 2) {
+            if (two == UNDECIDED) decide(event);
+            else if (two == SCROLL) desktop.pointerScroll(-dx, -dy);
+            else if (two == PINCH) {
+                float soft = 24 * density; // fingers that start close together: less abrupt
+                desktop.pinch((span(event) + soft) / (span + soft), dx, dy);
+            }
+            return;
+        }
+        if (two == PINCHED) return;
         travelX += dx;
         travelY += dy;
         if (!moved && Math.hypot(travelX, travelY) < 6 * density) return; // still a tap
@@ -257,8 +306,6 @@ final class TouchpadView extends View {
             double speed = Math.hypot(dx, dy) / density / Math.max(1, lastTime - from);
             float gain = (float) Math.min(5, 1 + 2.5 * speed);
             desktop.pointerBy(dx * gain, dy * gain);
-        } else if (fingers == 2) {
-            desktop.pointerScroll(-dx, -dy);
         }
     }
 
@@ -285,6 +332,7 @@ final class TouchpadView extends View {
 
     /** No button or key may stay pressed in the desktop when the pad goes away or loses its touches. */
     private void releaseAll() {
+        endPinch(true);
         removeCallbacks(releaseTap);
         if (tapHeld || tapDrag) desktopButton(LEFT, false);
         tapHeld = tapDrag = false;

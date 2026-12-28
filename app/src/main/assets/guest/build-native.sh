@@ -96,6 +96,7 @@ xml=(
     "$protocols/staging/single-pixel-buffer/single-pixel-buffer-v1.xml"
     "$protocols/staging/fractional-scale/fractional-scale-v1.xml"
     "$protocols/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml"
+    "$protocols/unstable/pointer-gestures/pointer-gestures-unstable-v1.xml"
 )
 if changed "$lib/archdroid-display" "$lib/archdroid-display.c" "${xml[@]}"; then
     sources=("$lib/archdroid-display.c")

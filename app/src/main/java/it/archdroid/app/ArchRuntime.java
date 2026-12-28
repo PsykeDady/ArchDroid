@@ -63,6 +63,17 @@ final class ArchRuntime {
 
     boolean extraInstalled(String id) { return new File(rootfs, "usr/local/lib/archdroid/extras/" + id).isFile(); }
 
+    /** Installed by an older ID-setup.sh: its "version=" or "revision=" is no longer what the marker says. */
+    boolean extraOutdated(String id) {
+        if (!extraInstalled(id)) return false;
+        try (BufferedReader script = new BufferedReader(new InputStreamReader(context.getAssets().open("guest/" + id + "-setup.sh"), StandardCharsets.UTF_8))) {
+            String installed = new String(Files.readAllBytes(new File(rootfs, "usr/local/lib/archdroid/extras/" + id).toPath()), StandardCharsets.UTF_8).trim();
+            for (String line; (line = script.readLine()) != null; )
+                if (line.matches("(version|revision)=\\S+")) return !line.substring(line.indexOf('=') + 1).equals(installed);
+        } catch (IOException ignored) { }
+        return false;
+    }
+
     /** The desktop was installed before: a missing marker means an update of its components. */
     boolean desktopPresent() { return installed() && desktopMarker.isFile() && new File(rootfs, "usr/bin/kwin_wayland").exists(); }
 

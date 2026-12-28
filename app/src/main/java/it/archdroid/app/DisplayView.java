@@ -273,6 +273,18 @@ final class DisplayView extends SurfaceView implements SurfaceHolder.Callback {
         send("ptr axis " + num(dx) + " " + num(dy));
     }
 
+    void pinchBegin() {
+        if (!pointerShown) pointerBy(0, 0); // the program under the pointer gets the gesture
+        send("ptr pinch begin");
+    }
+
+    /** @param scale distance of the fingers compared with the start of the gesture */
+    void pinch(float scale, float dx, float dy) {
+        send("ptr pinch " + String.format(Locale.ROOT, "%.3f", scale) + " " + num(dx) + " " + num(dy));
+    }
+
+    void pinchEnd(boolean cancelled) { send(cancelled ? "ptr pinch cancel" : "ptr pinch end"); }
+
     // ---- input -------------------------------------------------------------
 
     private static String num(float value) { return String.format(Locale.ROOT, "%.1f", value); }

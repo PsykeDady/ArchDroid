@@ -5,7 +5,7 @@
 //
 // * Offers the globals KWin's Wayland backend requires (wl_compositor >= 4,
 //   wl_subcompositor, xdg_wm_base, wp_viewporter, wp_single_pixel_buffer_manager_v1,
-//   wl_seat, zwp_pointer_constraints_v1, wp_presentation) plus zwp_linux_dmabuf_v1 v4
+//   wl_seat, zwp_pointer_constraints_v1, wp_presentation), zwp_pointer_gestures_v1 (pinch) plus zwp_linux_dmabuf_v1 v4
 //   whose main device is udmabuf (10:125), which makes KWin pick its software
 //   render device, and wp_fractional_scale_manager_v1 for the desktop scale.
 // * KWin presents with one opaque toplevel (single-pixel black buffer) and layer
@@ -15,6 +15,7 @@
 // * Android side (DisplayView.java) talks over a Unix socket, one line per message:
 //     app -> host: size W H | ack SEQ | touch down|move|up ID X Y | touch frame|cancel
 //                  ptr move X Y | ptr button LINUX_CODE 0|1 | ptr axis DX DY | key EVDEV 0|1
+//                  ptr pinch begin|end|cancel | ptr pinch SCALE DX DY   (touchpad, SCALE since begin)
 //     host -> app: frame SEQ W H FILE   (FILE in the same directory as the socket)
 //                  scale S              (scale changed: the app keeps it for next start)
 //                  cursor none | cursor W H HOTX HOTY FILE   (premultiplied RGBA, device pixels:
@@ -53,6 +54,7 @@
 #include "fractional-scale-v1-protocol.h"
 #include "linux-dmabuf-v1-protocol.h"
 #include "pointer-constraints-unstable-v1-protocol.h"
+#include "pointer-gestures-unstable-v1-protocol.h"
 #include "presentation-time-protocol.h"
 #include "single-pixel-buffer-v1-protocol.h"
 #include "viewporter-protocol.h"
@@ -261,7 +263,8 @@ struct host {
     uint32_t configure_serial;
     struct wl_event_source *configure_timer;
     // seat
-    struct wl_list pointers, keyboards, touches;
+    struct wl_list pointers, keyboards, touches, pinches;
+    bool pinching;
     char *keymap;
     size_t keymap_size;
     bool pointer_entered;
@@ -1759,6 +1762,47 @@ static void bind_seat(struct wl_client *c, void *data, uint32_t version, uint32_
         wl_seat_send_name(res, "archdroid");
 }
 
+static const struct zwp_pointer_gesture_swipe_v1_interface swipe_impl = {.destroy = resource_destroy_request};
+static const struct zwp_pointer_gesture_pinch_v1_interface pinch_impl = {.destroy = resource_destroy_request};
+
+// Never used: three fingers are gestures of the app itself.
+static void gestures_get_swipe(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *pointer)
+{
+    (void)pointer;
+    struct wl_resource *res = wl_resource_create(c, &zwp_pointer_gesture_swipe_v1_interface, wl_resource_get_version(r), id);
+    if (!res) {
+        wl_client_post_no_memory(c);
+        return;
+    }
+    wl_resource_set_implementation(res, &swipe_impl, NULL, NULL);
+}
+
+static void gestures_get_pinch(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *pointer)
+{
+    (void)pointer;
+    struct wl_resource *res = wl_resource_create(c, &zwp_pointer_gesture_pinch_v1_interface, wl_resource_get_version(r), id);
+    if (!res) {
+        wl_client_post_no_memory(c);
+        return;
+    }
+    wl_resource_set_implementation(res, &pinch_impl, NULL, unlink_resource);
+    wl_list_insert(&H.pinches, wl_resource_get_link(res));
+}
+
+// Version 1: "release" and hold gestures came later.
+static const struct zwp_pointer_gestures_v1_interface gestures_impl = {
+    .get_swipe_gesture = gestures_get_swipe,
+    .get_pinch_gesture = gestures_get_pinch,
+};
+
+static void bind_gestures(struct wl_client *c, void *data, uint32_t version, uint32_t id)
+{
+    (void)data;
+    struct wl_resource *res = wl_resource_create(c, &zwp_pointer_gestures_v1_interface, version, id);
+    if (res)
+        wl_resource_set_implementation(res, &gestures_impl, NULL, NULL);
+}
+
 static bool build_keymap(void)
 {
     struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
@@ -1836,6 +1880,40 @@ static void input_pointer_axis(double dx, double dy)
             wl_pointer_send_axis(p, now_ms(), WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_double(dx));
         pointer_frame(p);
     }
+}
+
+static void input_pinch_begin(void)
+{
+    if (!H.toplevel || !H.pointer_entered || H.pinching)
+        return;
+    H.pinching = true;
+    struct wl_resource *g;
+    wl_resource_for_each (g, &H.pinches)
+        if (same_client(g, H.toplevel->resource))
+            zwp_pointer_gesture_pinch_v1_send_begin(g, wl_display_next_serial(H.display), now_ms(), H.toplevel->resource, 2);
+}
+
+static void input_pinch(double scale, double dx, double dy)
+{
+    if (!H.toplevel || !H.pinching)
+        return;
+    struct wl_resource *g;
+    wl_resource_for_each (g, &H.pinches)
+        if (same_client(g, H.toplevel->resource))
+            zwp_pointer_gesture_pinch_v1_send_update(g, now_ms(), to_logical(dx), to_logical(dy), wl_fixed_from_double(scale), 0);
+}
+
+static void input_pinch_end(bool cancelled)
+{
+    if (!H.pinching)
+        return;
+    H.pinching = false;
+    if (!H.toplevel)
+        return;
+    struct wl_resource *g;
+    wl_resource_for_each (g, &H.pinches)
+        if (same_client(g, H.toplevel->resource))
+            zwp_pointer_gesture_pinch_v1_send_end(g, wl_display_next_serial(H.display), now_ms(), cancelled);
 }
 
 static void input_touch(const char *what, int32_t id, double x, double y)
@@ -1933,7 +2011,7 @@ static void app_set_size(int32_t w, int32_t h)
 static void app_line(char *line)
 {
     char what[16];
-    double x, y;
+    double x, y, scale;
     int32_t id, a, b;
     unsigned u, v;
     if (sscanf(line, "size %d %d", &a, &b) == 2) {
@@ -1957,6 +2035,12 @@ static void app_line(char *line)
         input_pointer_button(u, v);
     } else if (sscanf(line, "ptr axis %lf %lf", &x, &y) == 2) {
         input_pointer_axis(x, y);
+    } else if (sscanf(line, "ptr pinch %lf %lf %lf", &scale, &x, &y) == 3) {
+        input_pinch(scale, x, y);
+    } else if (!strcmp(line, "ptr pinch begin")) {
+        input_pinch_begin();
+    } else if (!strcmp(line, "ptr pinch end") || !strcmp(line, "ptr pinch cancel")) {
+        input_pinch_end(!strcmp(line, "ptr pinch cancel"));
     } else if (sscanf(line, "key %u %u", &u, &v) == 2) {
         input_key(u, v);
     } else if (*line) {
@@ -1966,6 +2050,7 @@ static void app_line(char *line)
 
 static void app_disconnect(void)
 {
+    input_pinch_end(true);
     if (H.app_source)
         wl_event_source_remove(H.app_source);
     H.app_source = NULL;
@@ -2123,6 +2208,7 @@ int main(void)
     if (!(H.scale >= 1.0 && H.scale <= 4.0))
         H.scale = 1.0;
     wl_list_init(&H.pointers);
+    wl_list_init(&H.pinches);
     wl_list_init(&H.keyboards);
     wl_list_init(&H.touches);
     wl_list_init(&H.pending_frames);
@@ -2156,6 +2242,8 @@ int main(void)
     wl_global_create(H.display, &xdg_wm_base_interface, 5, NULL, bind_wm_base);
     wl_global_create(H.display, &wp_viewporter_interface, 1, NULL, bind_viewporter);
     wl_global_create(H.display, &wp_single_pixel_buffer_manager_v1_interface, 1, NULL, bind_single_pixel);
+    // Before the seat: KWin asks for the gestures as soon as it has the pointer.
+    wl_global_create(H.display, &zwp_pointer_gestures_v1_interface, 1, NULL, bind_gestures);
     wl_global_create(H.display, &wl_seat_interface, 7, NULL, bind_seat);
     wl_global_create(H.display, &zwp_pointer_constraints_v1_interface, 1, NULL, bind_constraints);
     wl_global_create(H.display, &wp_presentation_interface, 1, NULL, bind_presentation);
